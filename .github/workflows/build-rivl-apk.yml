@@ -61,7 +61,6 @@ jobs:
           sed -i 's#<application#<uses-permission android:name="android.permission.health.READ_STEPS" /><uses-permission android:name="android.permission.health.READ_DISTANCE" /><application#' RIVL-mobile-project/android/app/src/main/AndroidManifest.xml
           grep -o 'android.permission.health.[A-Z_]*' RIVL-mobile-project/android/app/src/main/AndroidManifest.xml
           sed -i "s/StatusBar: {/SystemBars: { insetsHandling: 'css', hidden: false, animation: 'NONE',/" RIVL-mobile-project/capacitor.config.ts
-          sed -i "s#</resources>#<string name=\"privacy_policy_url\">https://rivl-api.onrender.com/privacy.html</string></resources>#" RIVL-mobile-project/android/app/src/main/res/values/strings.xml || true
           grep -A2 SystemBars RIVL-mobile-project/capacitor.config.ts
           grep -c rivl-api RIVL-mobile-project/web/runtime-config.js || true
       - name: Restore stable Android debug keystore
