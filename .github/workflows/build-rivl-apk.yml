@@ -54,7 +54,7 @@ jobs:
         run: |
           sed -i 's/minSdkVersion = 24/minSdkVersion = 26/' RIVL-mobile-project/android/variables.gradle
           grep minSdkVersion RIVL-mobile-project/android/variables.gradle
-          sed -i 's/import androidx.health.connect.client.permission.PermissionController/import androidx.health.connect.client.PermissionController/' RIVL-mobile-project/android/app/src/main/java/com/rivl/app/MainActivity.kt
+          sed -i 's/import androidx.health.connect.client.permission.PermissionController/import androidx.health.connect.client.PermissionController/' RIVL-mobile-project/native/android/MainActivity.kt
       - name: Build APK
         working-directory: RIVL-mobile-project
         run: npm run android:debug
