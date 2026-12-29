@@ -60,7 +60,23 @@ jobs:
           printf '\n@media(max-width:820px){.page-content{padding-top:44px}.topbar{padding-top:34px;height:95px}}\n' >> RIVL-mobile-project/web/styles.css
           sed -i 's#<application#<uses-permission android:name="android.permission.health.READ_STEPS" /><uses-permission android:name="android.permission.health.READ_DISTANCE" /><application#' RIVL-mobile-project/android/app/src/main/AndroidManifest.xml
           grep -o 'android.permission.health.[A-Z_]*' RIVL-mobile-project/android/app/src/main/AndroidManifest.xml
+          sed -i "s/StatusBar: {/SystemBars: { insetsHandling: 'css', hidden: false, animation: 'NONE',/" RIVL-mobile-project/capacitor.config.ts
+          sed -i "s#</resources>#<string name=\"privacy_policy_url\">https://rivl-api.onrender.com/privacy.html</string></resources>#" RIVL-mobile-project/android/app/src/main/res/values/strings.xml || true
+          grep -A2 SystemBars RIVL-mobile-project/capacitor.config.ts
           grep -c rivl-api RIVL-mobile-project/web/runtime-config.js || true
+      - name: Restore stable Android debug keystore
+        env:
+          RIVL_DEBUG_KEYSTORE_BASE64: ${{ secrets.RIVL_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ -n "$RIVL_DEBUG_KEYSTORE_BASE64" ]; then echo "$RIVL_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"; else keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=RIVL, OU=Mobile, O=RIVL, C=IL"; base64 -w 0 "$HOME/.android/debug.keystore" > "$RUNNER_TEMP/rivl-debug-keystore.base64"; fi
+      - name: Upload signing-key bootstrap
+        if: ${{ env.RIVL_DEBUG_KEYSTORE_BASE64 == '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rivl-signing-key-bootstrap
+          path: ${{ runner.temp }}/rivl-debug-keystore.base64
+          retention-days: 1
       - name: Build APK
         working-directory: RIVL-mobile-project
         env:
