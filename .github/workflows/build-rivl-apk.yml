@@ -50,6 +50,10 @@ jobs:
           RIVL_API_URL: ${{ vars.RIVL_API_URL }}
           RIVL_PRIVACY_URL: ${{ vars.RIVL_PRIVACY_URL }}
         run: npm run setup:native
+      - name: Raise minSdk to 26 for Health Connect library
+        run: |
+          sed -i 's/minSdkVersion = 24/minSdkVersion = 26/' RIVL-mobile-project/android/variables.gradle
+          grep minSdkVersion RIVL-mobile-project/android/variables.gradle
       - name: Build APK
         working-directory: RIVL-mobile-project
         run: npm run android:debug
