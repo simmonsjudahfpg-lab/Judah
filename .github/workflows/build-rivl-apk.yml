@@ -63,6 +63,8 @@ jobs:
           sed -i "s/StatusBar: {/SystemBars: { insetsHandling: 'css', hidden: false, animation: 'NONE',/" RIVL-mobile-project/capacitor.config.ts
           grep -A2 SystemBars RIVL-mobile-project/capacitor.config.ts
           grep -c rivl-api RIVL-mobile-project/web/runtime-config.js || true
+          sed -i "s|workoutVariables:|allVariables: JSON.stringify({ IsActive: false, AccessType: 'READ' }), fitnessVariables: JSON.stringify({ IsActive: false, AccessType: 'READ' }), healthVariables: JSON.stringify({ IsActive: false, AccessType: 'READ' }), profileVariables: JSON.stringify({ IsActive: false, AccessType: 'READ' }), workoutVariables:|" RIVL-mobile-project/web/native-health.js
+          grep -n allVariables RIVL-mobile-project/web/native-health.js
       - name: Restore stable Android debug keystore
         env:
           RIVL_DEBUG_KEYSTORE_BASE64: ${{ secrets.RIVL_DEBUG_KEYSTORE_BASE64 }}
