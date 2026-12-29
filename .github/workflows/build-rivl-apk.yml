@@ -40,7 +40,7 @@ jobs:
           ls "$ANDROID_HOME/platforms" || true
       - name: Install JavaScript dependencies
         working-directory: RIVL-mobile-project
-        run: npm install --no-audit --no-fund
+        run: npm install --no-audit --no-fund && npm install -D typescript --no-audit --no-fund
       - name: Run project tests
         working-directory: RIVL-mobile-project
         run: npm test
