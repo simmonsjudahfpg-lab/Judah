@@ -1,0 +1,12 @@
+services:
+  rivl:
+    build: .
+    ports:
+      - "8765:8765"
+    environment:
+      PORT: 8765
+      RIVL_DATA_DIR: /app/data
+      RIVL_DEMO: "0"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
