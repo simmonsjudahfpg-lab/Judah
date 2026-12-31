@@ -5,17 +5,22 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.permission.PermissionController
+import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.StepsRecord
 import com.getcapacitor.BridgeActivity
 
 class MainActivity : BridgeActivity() {
-    private var permissionCallback: ((Boolean) -> Unit)? = null
+    private var permissionCallback: ((Set<String>) -> Unit)? = null
 
+    // One Health Connect permission screen for exactly the three read
+    // permissions declared in the manifest (READ_STEPS, READ_DISTANCE,
+    // READ_EXERCISE). Requesting them together avoids the separate
+    // variable-permission flow that errored on the Galaxy A55.
     private val healthPermissionLauncher = registerForActivityResult(
         PermissionController.createRequestPermissionResultContract()
     ) { grantedPermissions ->
-        val required = HealthPermission.getReadPermission(ExerciseSessionRecord::class)
-        permissionCallback?.invoke(required in grantedPermissions)
+        permissionCallback?.invoke(grantedPermissions)
         permissionCallback = null
     }
 
@@ -42,10 +47,21 @@ class MainActivity : BridgeActivity() {
         }
     }
 
-    fun requestExerciseReadPermission(callback: (Boolean) -> Unit) {
+    fun requestHealthReadPermissions(callback: (Set<String>) -> Unit) {
         permissionCallback = callback
         healthPermissionLauncher.launch(
-            setOf(HealthPermission.getReadPermission(ExerciseSessionRecord::class))
+            setOf(
+                HealthPermission.getReadPermission(StepsRecord::class),
+                HealthPermission.getReadPermission(DistanceRecord::class),
+                HealthPermission.getReadPermission(ExerciseSessionRecord::class)
+            )
         )
+    }
+
+    // Kept for older web bundles that still call the exercise-only flow.
+    fun requestExerciseReadPermission(callback: (Boolean) -> Unit) {
+        requestHealthReadPermissions { granted ->
+            callback(HealthPermission.getReadPermission(ExerciseSessionRecord::class) in granted)
+        }
     }
 }
