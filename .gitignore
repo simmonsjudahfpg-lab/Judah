@@ -23,3 +23,9 @@ web/uploads/*
 .idea/
 /android/
 /ios/
+
+# Secrets and local databases must never be committed
+.env
+*.sqlite3
+*.sqlite
+*.db
