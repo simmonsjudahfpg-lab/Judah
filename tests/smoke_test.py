@@ -14,7 +14,9 @@ def request(base, path, method='GET', data=None, token=None):
 
 with tempfile.TemporaryDirectory(prefix='rivl-test-') as td:
     port=free_port(); base=f'http://127.0.0.1:{port}'
-    env=os.environ.copy(); env.update({'PORT':str(port),'RIVL_DATA_DIR':td,'RIVL_DEMO':'0'})
+    env=os.environ.copy()
+    for key in ('TURSO_DATABASE_URL','TURSO_AUTH_TOKEN','RENDER'): env.pop(key,None)
+    env.update({'PORT':str(port),'RIVL_DATA_DIR':td,'RIVL_DEMO':'0'})
     proc=subprocess.Popen([sys.executable,str(ROOT/'server.py')],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
         for _ in range(50):
@@ -32,6 +34,11 @@ with tempfile.TemporaryDirectory(prefix='rivl-test-') as td:
         with urllib.request.urlopen(preflight, timeout=5) as cors:
             assert cors.status==204 and cors.headers.get('Access-Control-Allow-Origin')=='*', 'native API CORS preflight failed'
         one=request(base,'/api/register','POST',{'email':'one@example.test','username':'athleteone','display_name':'Athlete One','password':'strong-pass-123'})
+        try:
+            request(base,'/api/register','POST',{'email':'one@example.test','username':'athleteuno','display_name':'Duplicate','password':'strong-pass-789'})
+            raise AssertionError('duplicate email registration was not rejected')
+        except urllib.error.HTTPError as e:
+            assert e.code==409, f'duplicate registration should be 409, got {e.code}'
         two=request(base,'/api/register','POST',{'email':'two@example.test','username':'athletetwo','display_name':'Athlete Two','password':'strong-pass-456'})
         t1,t2=one['token'],two['token']
         request(base,'/api/friend-requests','POST',{'user_id':two['user']['id']},t1)
@@ -64,7 +71,16 @@ with tempfile.TemporaryDirectory(prefix='rivl-test-') as td:
         import base64
         png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/3Z8AAAAASUVORK5CYII='
         upload=request(base,'/api/upload','POST',{'data_url':'data:image/png;base64,'+png},t1)['url']
-        with urllib.request.urlopen(base+upload, timeout=5) as img: assert img.status==200 and img.headers.get_content_type()=='image/png'
+        with urllib.request.urlopen(base+upload, timeout=5) as img:
+            assert img.status==200 and img.headers.get_content_type()=='image/png'
+            assert img.read()==base64.b64decode(png), 'blob upload did not round-trip byte-for-byte'
+        # Images over the 2 MB cap are rejected (app resizes before upload).
+        oversized=base64.b64encode(b'\xff\xd8\xff'+bytes(2*1024*1024)).decode()
+        try:
+            request(base,'/api/upload','POST',{'data_url':'data:image/jpeg;base64,'+oversized},t1)
+            raise AssertionError('oversized upload was not rejected')
+        except urllib.error.HTTPError as e:
+            assert e.code==400 and b'2 MB' in e.read(), 'oversized upload should be rejected with the 2 MB message'
         saved=request(base,'/api/me','PUT',{'display_name':'Athlete One','bio':'Image test','avatar_url':upload},t1)
         me=request(base,'/api/me',token=t1)
         assert me['user']['avatar_url']==upload, f'profile image was not saved: put={saved} me={me}'
@@ -75,6 +91,6 @@ with tempfile.TemporaryDirectory(prefix='rivl-test-') as td:
         assert request(base,f"/api/squads/{squad['id']}/messages",token=t1)['messages'], 'squad chat failed'
         stats=request(base,'/api/stats',token=t1)
         assert stats['xp']>0 and stats['records'] and stats['badges'], 'stats, PRs or achievements failed'
-        print('RIVL smoke test passed: auth, friends, challenge scoring, health import dedupe/update, leaderboard, feed, uploads, DMs, squads, XP, PRs and badges.')
+        print('RIVL smoke test passed: auth, duplicate rejection, friends, challenge scoring, health import dedupe/update, leaderboard, feed, blob uploads + 2 MB cap, DMs, squads, XP, PRs and badges.')
     finally:
         proc.terminate(); proc.wait(timeout=5)
