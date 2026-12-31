@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: rivl-api
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: RIVL_DEMO
+        value: "0"
+      - key: RIVL_DATA_DIR
+        value: /var/data
+    disk:
+      name: rivl-persistent-data
+      mountPath: /var/data
+      sizeGB: 1
