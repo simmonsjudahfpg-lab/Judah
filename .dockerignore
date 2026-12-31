@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+data/
+testdata/
+.DS_Store
+.git/
+node_modules/
+dist/
+android/.gradle/
+ios/Pods/
+web/uploads/*
+!web/uploads/.gitkeep
