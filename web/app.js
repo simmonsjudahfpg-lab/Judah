@@ -4,9 +4,9 @@ let nativeLifecycleReady=false;
 let healthSyncBusy=false;
 const API=`${API_BASE}/api`;
 function assetUrl(value){if(!value)return '';const v=String(value);return /^https?:\/\//i.test(v)?v:(API_BASE+v)}
-const S={token:localStorage.getItem('rivl_token')||'',user:null,page:'home',challenges:[],friends:[],requests:{incoming:[],outgoing:[]},stats:null,selectedChallenge:null,selectedFriend:null,selectedSquad:null,chatPoll:null,authMode:'login'};
+const S={token:localStorage.getItem('rivl_token')||'',user:null,page:'home',challenges:[],friends:[],requests:{incoming:[],outgoing:[]},stats:null,selectedChallenge:null,selectedFriend:null,selectedSquad:null,chatPoll:null,tasks:[],habits:[],authMode:'login'};
 const $=s=>document.querySelector(s);const $$=s=>[...document.querySelectorAll(s)];
-const icons={grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',trophy:'<path d="M8 21h8m-4-4v4M7 4h10v5a5 5 0 0 1-10 0V4Z"/><path d="M7 6H4v2a4 4 0 0 0 4 4m9-6h3v2a4 4 0 0 1-4 4"/>',activity:'<path d="M3 12h4l3-8 4 16 3-8h4"/>',users:'<path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>', 'user-plus':'<path d="M15 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6m-3-3h6"/>',message:'<path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/>',chart:'<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/>',shield:'<path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/>',plus:'<path d="M12 5v14M5 12h14"/>',bell:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12h4"/>','plus-circle':'<circle cx="12" cy="12" r="9"/><path d="M12 8v8m-4-4h8"/>',close:'<path d="m18 6-12 12M6 6l12 12"/>',search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',send:'<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',camera:'<path d="M14 4h-4l-2 3H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2-3Z"/><circle cx="12" cy="13" r="3"/>',back:'<path d="m15 18-6-6 6-6"/>',chevron:'<path d="m9 18 6-6-6-6"/>',fire:'<path d="M12 22c4.4 0 7-3 7-7 0-3-1.4-5-4-7 0 3-1 4-2 4 0-5-3-8-5-10 0 5-4 7-4 13 0 4 3 7 8 7Z"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',dumbbell:'<path d="m6.5 6.5 11 11m-14-8 5-5m8 14 5-5M3 9l6-6m6 18 6-6"/>',medal:'<circle cx="12" cy="8" r="6"/><path d="m8.2 13-1 8 4.8-2.5 4.8 2.5-1-8"/>',upload:'<path d="M12 16V4m-5 5 5-5 5 5M4 20h16"/>'};
+const icons={grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',trophy:'<path d="M8 21h8m-4-4v4M7 4h10v5a5 5 0 0 1-10 0V4Z"/><path d="M7 6H4v2a4 4 0 0 0 4 4m9-6h3v2a4 4 0 0 1-4 4"/>',activity:'<path d="M3 12h4l3-8 4 16 3-8h4"/>',users:'<path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>', 'user-plus':'<path d="M15 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6m-3-3h6"/>',message:'<path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/>',chart:'<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/>',shield:'<path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/>',plus:'<path d="M12 5v14M5 12h14"/>',bell:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12h4"/>','plus-circle':'<circle cx="12" cy="12" r="9"/><path d="M12 8v8m-4-4h8"/>',close:'<path d="m18 6-12 12M6 6l12 12"/>',search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',send:'<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',camera:'<path d="M14 4h-4l-2 3H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2-3Z"/><circle cx="12" cy="13" r="3"/>',back:'<path d="m15 18-6-6 6-6"/>',chevron:'<path d="m9 18 6-6-6-6"/>',fire:'<path d="M12 22c4.4 0 7-3 7-7 0-3-1.4-5-4-7 0 3-1 4-2 4 0-5-3-8-5-10 0 5-4 7-4 13 0 4 3 7 8 7Z"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',dumbbell:'<path d="m6.5 6.5 11 11m-14-8 5-5m8 14 5-5M3 9l6-6m6 18 6-6"/>',medal:'<circle cx="12" cy="8" r="6"/><path d="m8.2 13-1 8 4.8-2.5 4.8 2.5-1-8"/>',upload:'<path d="M12 16V4m-5 5 5-5 5 5M4 20h16"/>',calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4"/>',list:'<path d="M9 6h11M9 12h11M9 18h11"/><path d="m4 6 1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',check:'<path d="m5 12 5 5L20 7"/>',pencil:'<path d="M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5Z"/>',trash:'<path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13"/>',repeat:'<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',timer:'<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/>',archive:'<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/>',play:'<path d="m7 4 13 8-13 8Z"/>',pause:'<path d="M7 4v16M17 4v16"/>',spark:'<path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4Z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z"/>'};
 function icon(name){return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]||icons.activity}</svg>`}
 function esc(v=''){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function initials(s='R'){return s.trim().split(/\s+/).slice(0,2).map(x=>x[0]||'').join('').toUpperCase()||'R'}
@@ -21,14 +21,14 @@ async function api(path,opts={}){const headers={'Content-Type':'application/json
 function toast(msg,type=''){const node=document.createElement('div');node.className='toast '+type;node.textContent=msg;$('#toastRoot').append(node);setTimeout(()=>node.remove(),3200)}
 function showAuth(mode='login'){S.authMode=mode;$('#authScreen').classList.remove('hidden');$('#appShell').classList.add('hidden');let reg=mode==='register';$('#authTitle').innerHTML=reg?'Create your<br>place in the pack.':'Good to have<br>you back.';$('#authSubtitle').textContent=reg?'Set up your athlete profile. Your next rivalry starts here.':'Sign in and get back in the race.';$('#nameField').classList.toggle('hidden',!reg);$('#usernameField').classList.toggle('hidden',!reg);$('#authSubmit').innerHTML=reg?'Create account <span>↗</span>':'Sign in <span>↗</span>';$('#authSwitchText').textContent=reg?'Already have an account?':'New to RIVL?';$('#authSwitch').textContent=reg?'Sign in':'Create account';$('#authError').textContent='';$('#demoLogin').classList.toggle('hidden',reg)}
 function showApp(){ $('#authScreen').classList.add('hidden');$('#appShell').classList.remove('hidden');$('#sideName').textContent=S.user.display_name;$('#sideHandle').textContent='@'+S.user.username;$('#sideAvatar').innerHTML=S.user.avatar_url?`<img src="${esc(assetUrl(S.user.avatar_url))}">`:esc(initials(S.user.display_name));$('#topAvatar').innerHTML=S.user.avatar_url?`<img src="${esc(assetUrl(S.user.avatar_url))}">`:esc(initials(S.user.display_name));renderPage(S.page);refreshBadges();autoSyncHealth();}
-function logout(call=true){if(call)api('/logout',{method:'POST'}).catch(()=>{});S.token='';S.user=null;localStorage.removeItem('rivl_token');clearInterval(S.chatPoll);showAuth('login')}
+function logout(call=true){if(call)api('/logout',{method:'POST'}).catch(()=>{});S.token='';S.user=null;localStorage.removeItem('rivl_token');clearInterval(S.chatPoll);stopFocusTick();showAuth('login')}
 async function boot(){if(window.Capacitor?.isNativePlatform?.()&&!API_BASE){$('#authError').textContent='RIVL is not connected to its online service yet. The app needs its secure server URL before sign-in.';}document.querySelectorAll('[data-i]').forEach(n=>n.innerHTML=icon(n.dataset.i));if('serviceWorker'in navigator&&!window.Capacitor?.isNativePlatform?.())navigator.serviceWorker.register('./sw.js').catch(()=>{});$('#authSwitch').onclick=()=>showAuth(S.authMode==='login'?'register':'login');$('#demoLogin').onclick=()=>doLogin('demo','rivl-demo');$('#authForm').onsubmit=authSubmit;$('#sideNav').addEventListener('click',navClick);$('#mobileNav').addEventListener('click',navClick);$('#quickLog').onclick=()=>openLog();$('#profileButton').onclick=()=>navigate('profile');$('#topAvatar').onclick=()=>navigate('profile');$('#notificationsBtn').onclick=()=>openNotifications();$('#pageContent').addEventListener('click',pageClick);$('#pageContent').addEventListener('submit',pageSubmit);$('#modalRoot').addEventListener('click',modalClick);$('#modalRoot').addEventListener('submit',modalSubmit);$('#modalRoot').addEventListener('change',modalChange);await registerNativeLifecycle();if(S.token){try{let d=await api('/me');S.user=d.user;showApp()}catch(e){showAuth('login')}}else showAuth('login')}
 async function authSubmit(e){e.preventDefault();let fd=new FormData(e.currentTarget),reg=S.authMode==='register';let payload=reg?{email:fd.get('identity'),username:fd.get('username'),display_name:fd.get('display_name'),password:fd.get('password')}:{identity:fd.get('identity'),password:fd.get('password')};try{let d=await api(reg?'/register':'/login',{method:'POST',body:payload});S.token=d.token;S.user=d.user;localStorage.setItem('rivl_token',S.token);showApp()}catch(e){$('#authError').textContent=e.message}}
 async function doLogin(identity,password){try{let d=await api('/login',{method:'POST',body:{identity,password}});S.token=d.token;S.user=d.user;localStorage.setItem('rivl_token',S.token);showApp()}catch(e){$('#authError').textContent=e.message}}
 function navClick(e){const b=e.target.closest('[data-page]');if(b)navigate(b.dataset.page)}
-function navigate(page){S.page=page;S.selectedFriend=null;S.selectedChallenge=null;clearInterval(S.chatPoll);renderPage(page);$$('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));window.scrollTo({top:0,behavior:'smooth'})}
+function navigate(page){S.page=page;S.selectedFriend=null;S.selectedChallenge=null;clearInterval(S.chatPoll);stopFocusTick();renderPage(page);$$('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));document.querySelector(`#mobileNav [data-page="${page}"]`)?.scrollIntoView({inline:'center',block:'nearest'});window.scrollTo({top:0,behavior:'smooth'})}
 function pageHead(kicker,title,sub,actions=''){return `<div class="page-heading"><div><div class="eyebrow">${kicker}</div><h1>${title}</h1><p>${sub}</p></div>${actions?`<div class="heading-actions">${actions}</div>`:''}</div>`}
-async function renderPage(page){$('#pageHeading').textContent=({home:'Overview',compete:'Competitions',activity:'Activity',social:'Community',friends:'Friends',messages:'Messages',stats:'Stats & records',squads:'Squads',profile:'Your profile'})[page]||'Overview';$('#pageContent').innerHTML='<div class="empty-state"><div class="empty-symbol">◌</div><strong>Loading your space</strong></div>';try{if(page==='home')await renderHome();if(page==='compete')await renderChallenges();if(page==='activity')await renderActivity();if(page==='social')await renderSocial();if(page==='friends')await renderFriends();if(page==='messages')await renderMessages();if(page==='stats')await renderStats();if(page==='squads')await renderSquads();if(page==='profile')await renderProfile()}catch(e){$('#pageContent').innerHTML=`<div class="section-card"><div class="empty-state"><strong>Couldn't load this page</strong><p>${esc(e.message)}</p><button class="btn btn-ghost" data-action="reload-page">Try again</button></div></div>`}}
+async function renderPage(page){$('#pageHeading').textContent=({today:'Today',plan:'Plan',habits:'Habits',focus:'Focus',coach:'Coach',home:'Overview',compete:'Competitions',activity:'Activity',social:'Community',friends:'Friends',messages:'Messages',stats:'Stats & records',squads:'Squads',profile:'Your profile'})[page]||'Overview';$('#pageContent').innerHTML='<div class="empty-state"><div class="empty-symbol">◌</div><strong>Loading your space</strong></div>';try{if(page==='today')await renderToday();if(page==='plan')await renderPlan();if(page==='habits')await renderHabits();if(page==='focus')await renderFocus();if(page==='coach')await renderCoach();if(page==='home')await renderHome();if(page==='compete')await renderChallenges();if(page==='activity')await renderActivity();if(page==='social')await renderSocial();if(page==='friends')await renderFriends();if(page==='messages')await renderMessages();if(page==='stats')await renderStats();if(page==='squads')await renderSquads();if(page==='profile')await renderProfile()}catch(e){$('#pageContent').innerHTML=`<div class="section-card"><div class="empty-state"><strong>Couldn't load this page</strong><p>${esc(e.message)}</p><button class="btn btn-ghost" data-action="reload-page">Try again</button></div></div>`}}
 async function refreshBadges(){try{const [r,n,c]=await Promise.all([api('/friend-requests'),api('/notifications'),api('/challenges')]);S.requests=r;S.challenges=c.challenges;let total=r.incoming.length;$('#requestCount').textContent=total;$('#requestCount').classList.toggle('hidden',!total);$('#challengeCount').textContent=c.challenges.filter(x=>x.joined&&new Date(x.ends_at)>=new Date()).length;$('#notificationDot').classList.toggle('hidden',!(total||n.unread_messages));}catch{}}
 async function renderHome(){const [st,chs,acts,feed]=await Promise.all([api('/stats'),api('/challenges'),api('/activities'),api('/feed')]);S.stats=st;S.challenges=chs.challenges;let active=chs.challenges.filter(c=>c.joined&&new Date(c.ends_at)>=new Date());let first=active[0];let featured=first?`<div class="hero-card"><div class="hero-top"><span class="live-chip"><span class="live-dot"></span> LIVE COMPETITION</span><span class="label-mono tiny muted">${first.member_count} ATHLETES</span></div><h2>${esc(first.title)}</h2><p>${esc(first.description||'Your next challenge is waiting. Every session counts.')}</p><div class="hero-cta"><button class="btn btn-primary" data-challenge="${first.id}">Open leaderboard <span>↗</span></button></div></div>`:`<div class="hero-card"><div class="hero-top"><span class="live-chip"><span class="live-dot"></span> YOUR NEXT MOVE</span></div><h2>Make your<br>next session count.</h2><p>Create a challenge or join your friends on the board.</p><div class="hero-cta"><button class="btn btn-primary" data-action="new-challenge">Create competition <span>↗</span></button></div></div>`;
 let ownScore=first?await api(`/challenges/${first.id}/leaderboard`).catch(()=>({leaderboard:[]})):null;let rank=ownScore?.leaderboard.findIndex(x=>x.id===S.user.id);let rankText=rank>=0?`#${rank+1}`:'—';let percent=rank>=0?Math.max(10,100-(rank/(Math.max(1,ownScore.leaderboard.length-1)))*75):0;
@@ -37,6 +37,392 @@ $('#pageContent').innerHTML=pageHead('YOUR FIELD. YOUR PEOPLE.',`What's the move
 <div class="grid two-col"><section class="section-card"><div class="section-head"><div><h3>ACTIVE COMPETITIONS</h3><p>Your current challenges</p></div><button class="section-link" data-page="compete">VIEW ALL ↗</button></div><div class="section-body">${active.length?active.slice(0,4).map(c=>`<div class="challenge-row"><div class="challenge-mark">${sportIcon(c.sport)}</div><div class="challenge-info"><strong>${esc(c.title)}</strong><small>${c.member_count} athletes · Ends ${new Date(c.ends_at).toLocaleDateString()}</small></div><button class="btn btn-ghost btn-small" data-challenge="${c.id}">View</button></div>`).join(''):`<div class="empty-state"><strong>No active competitions yet</strong><p>Start a challenge and get your group on the same board.</p><button class="btn btn-primary btn-small" data-action="new-challenge">Create competition</button></div>`}</div></section><section class="section-card"><div class="section-head"><div><h3>RECENT ACTIVITY</h3><p>Your latest sessions</p></div><button class="section-link" data-page="activity">ALL ACTIVITY ↗</button></div><div class="section-body">${acts.activities.length?acts.activities.slice(0,4).map(activityRow).join(''):`<div class="empty-state"><strong>Nothing logged yet</strong><p>Record your first session to start filling your stats.</p><button class="btn btn-primary btn-small" data-action="log">Log activity</button></div>`}</div></section></div>`;
 }
 function activityRow(a){return `<div class="activity-item"><div class="activity-symbol">${sportIcon(a.sport)}</div><div class="activity-main"><strong>${esc(a.title)}</strong><p>${sportName(a.sport)} · ${dateAgo(a.started_at||a.created_at)}${a.source&&a.source!=='manual'?` · Imported from ${a.source==='healthkit'?'Apple Health':'Health Connect'}`:''}${a.note?' · '+esc(a.note):''}</p>${a.proof_url?`<a class="tiny" href="${esc(assetUrl(a.proof_url))}" target="_blank" rel="noopener" style="color:var(--lime)">View proof ↗</a>`:''}</div><div class="activity-value">${metricLabel(a.metric,a.value)}<small>${a.duration_min?`${nfmt(a.duration_min,0)} min`:'logged'}</small></div></div>`}
+/* ---- Today & Plan (Stage 4): tasks backed by /api/tasks ---- */
+function isoDate(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
+function todayISO(){return isoDate(new Date())}
+function addDaysISO(iso,n){const d=new Date(iso+'T12:00:00');d.setDate(d.getDate()+n);return isoDate(d)}
+function dayLabel(iso){const t=todayISO();if(iso===t)return 'Today';if(iso===addDaysISO(t,1))return 'Tomorrow';if(iso===addDaysISO(t,-1))return 'Yesterday';return new Date(iso+'T12:00:00').toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'})}
+function taskRow(t,opts={}){const done=t.status==='done';const meta=[opts.showDate&&t.due_date?`<span class="task-date">${esc(dayLabel(t.due_date))}</span>`:'',t.priority!=='normal'?`<span class="priority-chip ${esc(t.priority)}">${t.priority==='high'?'High':'Low'} priority</span>`:''].filter(Boolean).join('');return `<div class="task-row ${done?'done':''}"><button class="task-check" data-task-toggle="${t.id}" aria-pressed="${done}" aria-label="${done?'Reopen':'Complete'} task: ${esc(t.title)}"><span>${done?icon('check'):''}</span></button><div class="task-main"><strong>${esc(t.title)}</strong>${t.notes?`<p>${esc(t.notes)}</p>`:''}${meta?`<div class="task-meta">${meta}</div>`:''}</div><div class="task-actions"><button class="task-icon-btn" data-task-edit="${t.id}" aria-label="Edit task: ${esc(t.title)}">${icon('pencil')}</button><button class="task-icon-btn danger" data-task-delete="${t.id}" aria-label="Delete task: ${esc(t.title)}">${icon('trash')}</button></div></div>`}
+async function refreshTaskView(){try{if(S.page==='plan')await renderPlan();else await renderToday()}catch(e){toast(e.message,'error')}}
+async function toggleTask(id,btn){const t=S.tasks.find(x=>x.id===id);if(!t)return;btn.disabled=true;try{await api(`/tasks/${id}/complete`,{method:'POST',body:{completed:t.status!=='done'}});await refreshTaskView()}catch(e){btn.disabled=false;toast(e.message,'error')}}
+async function deleteTask(id){const t=S.tasks.find(x=>x.id===id);if(!confirm(`Delete “${t?t.title:'this task'}”?`))return;try{await api(`/tasks/${id}`,{method:'DELETE'});toast('Task deleted.');await refreshTaskView()}catch(e){toast(e.message,'error')}}
+function openTaskModal(task=null,presetDate){const date=task?(task.due_date||''):(presetDate===undefined?todayISO():presetDate);const prio=task?task.priority:'normal';showModal(task?'Edit task':'Add task',task?'Update the details, date or priority.':'One clear next step. You can change it any time.',`<form data-form="task" ${task?`data-id="${task.id}"`:''} class="form-stack"><div class="field"><label>TITLE</label><input name="title" maxlength="160" placeholder="What needs doing?" value="${task?esc(task.title):''}" required></div><div class="field"><label>NOTES (OPTIONAL)</label><textarea name="notes" maxlength="1000" rows="3" placeholder="Anything worth remembering">${task?esc(task.notes):''}</textarea></div><div class="task-form-grid"><div class="field"><label>DUE DATE</label><input name="due_date" type="date" value="${esc(date)}"></div><div class="field"><label>PRIORITY</label><select name="priority"><option value="low" ${prio==='low'?'selected':''}>Low</option><option value="normal" ${prio==='normal'?'selected':''}>Normal</option><option value="high" ${prio==='high'?'selected':''}>High</option></select></div></div><div class="form-error" data-error></div><button class="btn btn-primary btn-wide" type="submit">${task?'Save changes':'Add task'}</button></form>`)}
+async function renderToday(){const today=todayISO();const [taskData,overdueData,actData,st,habitData]=await Promise.all([api(`/tasks?date=${today}`),api(`/tasks?status=open&to=${addDaysISO(today,-1)}`),api('/activities'),api('/stats'),api(`/habits?date=${today}`).catch(()=>null)]);S.tasks=taskData.tasks;S.stats=st;const open=taskData.tasks.filter(t=>t.status!=='done'),done=taskData.tasks.filter(t=>t.status==='done'),overdue=overdueData.tasks;const todaysActs=actData.activities.filter(a=>{const when=new Date(a.started_at||a.created_at);return !isNaN(when)&&isoDate(when)===today});const minutes=todaysActs.reduce((n,a)=>n+(Number(a.duration_min)||(a.metric==='minutes'?Number(a.value)||0:0)),0);const progress=st.next_level_xp?Math.min(100,Math.round(st.level_progress/st.next_level_xp*100)):0;const kicker=new Date(today+'T12:00:00').toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'}).toUpperCase();
+$('#pageContent').innerHTML=pageHead(kicker,'Today','Your tasks, training and progress for today.',`<button class="btn btn-ghost" data-page="plan">${icon('list')} Plan ahead</button><button class="btn btn-primary" data-action="log">${icon('plus')} Log activity</button>`)
++(overdue.length?`<div class="task-banner"><span>${overdue.length} earlier task${overdue.length===1?' is':'s are'} still open.</span><button class="btn btn-ghost btn-small" data-page="plan">Review in Plan</button></div>`:'')
++`<div class="grid two-col"><section class="section-card"><div class="section-head"><div><h3>TODAY'S TASKS</h3><p>${open.length} open · ${done.length} done</p></div></div><div class="section-body"><form data-form="quick-task" class="quick-task"><input name="title" maxlength="160" placeholder="Add a task for today…" aria-label="New task for today" required><select name="priority" aria-label="Priority"><option value="normal">Normal</option><option value="high">High</option><option value="low">Low</option></select><button class="btn btn-primary" type="submit">Add</button><div class="form-error" data-error></div></form>${taskData.tasks.length?[...open,...done].map(t=>taskRow(t)).join(''):`<div class="empty-state"><strong>No tasks for today yet</strong><p>Add one above, or plan the days ahead.</p><button class="btn btn-ghost btn-small" data-page="plan">Open Plan</button></div>`}</div></section>
+<div class="today-side"><section class="section-card"><div class="section-head"><div><h3>TRAINING TODAY</h3><p>${todaysActs.length?`${todaysActs.length} session${todaysActs.length===1?'':'s'} · ${nfmt(minutes,0)} min`:'Nothing logged yet today'}</p></div></div><div class="section-body">${todaysActs.length?todaysActs.slice(0,3).map(activityRow).join(''):`<div class="empty-state"><strong>No training logged today</strong><p>When you train, log it and it will show up here.</p><button class="btn btn-primary btn-small" data-action="log">Log activity</button></div>`}</div></section>
+<section class="section-card xp-card"><div class="xp-top"><div><div class="eyebrow">YOUR PROGRESS</div><strong>Level ${st.level}</strong><p>${nfmt(st.xp,0)} XP total${st.streak?` · ${st.streak}-day activity streak`:''}</p></div><button class="btn btn-ghost btn-small" data-page="stats">Stats</button></div><div class="xp-bar"><span style="width:${progress}%"></span></div><p class="tiny muted">${nfmt(st.level_progress,0)} / ${nfmt(st.next_level_xp,0)} XP towards level ${st.level+1}</p></section>${habitsSummaryCard(habitData)}</div></div>`}
+async function renderPlan(){const today=todayISO(),horizon=addDaysISO(today,13);const [overdueData,rangeData,undatedData]=await Promise.all([api(`/tasks?status=open&to=${addDaysISO(today,-1)}`),api(`/tasks?from=${today}&to=${horizon}`),api('/tasks?undated=1')]);const byId=new Map();[...overdueData.tasks,...rangeData.tasks,...undatedData.tasks].forEach(t=>byId.set(t.id,t));S.tasks=[...byId.values()];const group=(label,sub,tasks,addDate,showDate=false)=>`<section class="section-card plan-group"><div class="plan-group-head"><div><h3>${label}</h3><p>${sub}</p></div>${addDate!==undefined?`<button class="btn btn-ghost btn-small" data-action="add-task" data-date="${addDate}">+ Add</button>`:''}</div><div class="plan-group-body">${tasks.length?tasks.map(t=>taskRow(t,{showDate})).join(''):'<p class="plan-empty">Nothing planned.</p>'}</div></section>`;let html=pageHead('NEXT 14 DAYS','Plan','What is coming up, day by day. Add, edit and tick things off.',`<button class="btn btn-primary" data-action="add-task">${icon('plus')} Add task</button>`);
+if(overdueData.tasks.length)html+=group('Earlier','Still open from before today',overdueData.tasks,undefined,true);
+for(let i=0;i<7;i++){const iso=addDaysISO(today,i);const dayTasks=rangeData.tasks.filter(t=>t.due_date===iso);html+=group(dayLabel(iso),new Date(iso+'T12:00:00').toLocaleDateString(undefined,{day:'numeric',month:'long'}),dayTasks,iso)}
+const later=rangeData.tasks.filter(t=>t.due_date>addDaysISO(today,6));
+if(later.length)html+=group('Later this fortnight',`${dayLabel(addDaysISO(today,7))} to ${dayLabel(horizon)}`,later,addDaysISO(today,7),true);
+if(undatedData.tasks.length)html+=group('No date','Ideas without a day yet',undatedData.tasks,'');
+$('#pageContent').innerHTML=html}
+
+
+/* ---- Habits & Focus (Stage 5): backed by /api/habits and /api/focus/sessions ---- */
+const WEEKDAY_NAMES=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+function habitCadenceLabel(h){return h.cadence==='daily'?'Every day':h.weekdays.map(d=>WEEKDAY_NAMES[d]).join(' · ')}
+function habitsSummaryCard(habitData){
+  if(!habitData)return '';
+  const scheduled=habitData.habits.filter(h=>h.scheduled_today);
+  const done=scheduled.filter(h=>h.done_today).length;
+  const body=!habitData.habits.length
+    ? `<p class="habits-summary-text">No habits yet. Add one small thing to repeat.</p>`
+    : scheduled.length
+      ? `<p class="habits-summary-text"><strong>${done} of ${scheduled.length}</strong> done today${done===scheduled.length?' — all of them. Nice work.':''}</p><div class="xp-bar"><span style="width:${Math.round(done/scheduled.length*100)}%"></span></div>`
+      : `<p class="habits-summary-text">Nothing scheduled for today. Rest days count too.</p>`;
+  return `<section class="section-card xp-card"><div class="xp-top"><div><div class="eyebrow">HABITS TODAY</div>${body}</div><button class="btn btn-ghost btn-small" data-page="habits">Habits</button></div></section>`;
+}
+function habitRow(h){
+  const dots=h.last_7_days.map(d=>{
+    const letter=new Date(d.date+'T12:00:00').toLocaleDateString(undefined,{weekday:'narrow'});
+    const cls=['habit-dot',d.done?'done':'',d.scheduled?'scheduled':'unscheduled',d.date===todayISO()?'today':''].join(' ');
+    return `<button type="button" class="${cls}" data-habit-checkin="${h.id}" data-date="${d.date}" data-done="${d.done?'1':'0'}" aria-pressed="${d.done}" aria-label="${d.done?'Undo check-in':'Check in'} for ${esc(h.title)} on ${esc(dayLabel(d.date))}"><span>${letter}</span></button>`;
+  }).join('');
+  const streak=h.streak>0?`<span class="habit-streak">${icon('fire')} ${h.streak}-day streak</span>`:'';
+  return `<div class="habit-row ${h.done_today?'done':''} ${h.scheduled_today?'':'not-scheduled'}">
+    <button class="task-check" data-habit-checkin="${h.id}" data-date="${todayISO()}" data-done="${h.done_today?'1':'0'}" aria-pressed="${h.done_today}" aria-label="${h.done_today?'Undo today’s check-in':'Check in today'}: ${esc(h.title)}"><span>${h.done_today?icon('check'):''}</span></button>
+    <div class="task-main"><strong>${esc(h.title)}</strong>
+      <div class="task-meta"><span class="task-date">${esc(habitCadenceLabel(h))}</span>${h.scheduled_today?'':'<span class="task-date">Not scheduled today</span>'}${streak}</div>
+      <div class="habit-week" aria-label="Last 7 days">${dots}</div>
+    </div>
+    <div class="task-actions">
+      <button class="task-icon-btn" data-habit-edit="${h.id}" aria-label="Edit habit: ${esc(h.title)}">${icon('pencil')}</button>
+      <button class="task-icon-btn" data-habit-archive="${h.id}" aria-label="Archive habit: ${esc(h.title)}">${icon('archive')}</button>
+      <button class="task-icon-btn danger" data-habit-delete="${h.id}" aria-label="Delete habit: ${esc(h.title)}">${icon('trash')}</button>
+    </div></div>`;
+}
+async function renderHabits(){
+  const today=todayISO();
+  const data=await api(`/habits?date=${today}&include_archived=1`);
+  S.habits=data.habits;
+  const active=data.habits.filter(h=>!h.archived)
+    .sort((a,b)=>(b.scheduled_today-a.scheduled_today)||(a.sort_order-b.sort_order)||(a.id-b.id));
+  const archived=data.habits.filter(h=>h.archived);
+  const scheduled=active.filter(h=>h.scheduled_today);
+  const done=scheduled.filter(h=>h.done_today).length;
+  const sub=!active.length?'Small things, repeated. One check-in a day is enough.'
+    :scheduled.length?`${done} of ${scheduled.length} done today. Missing a day is fine — just pick it up again.`
+    :'Nothing scheduled for today. Rest days count too.';
+  $('#pageContent').innerHTML=pageHead('SHOW UP, GENTLY','Habits',sub,
+    `<button class="btn btn-primary" data-action="add-habit">${icon('plus')} Add habit</button>`)
+    +`<section class="section-card"><div class="section-head"><div><h3>TODAY</h3><p>Tap the circle to check in. Dots show your last 7 days — tap one to fix a missed tap.</p></div></div>
+      <div class="section-body">
+      <form data-form="quick-habit" class="quick-task quick-habit"><input name="title" maxlength="120" placeholder="Add a daily habit…" aria-label="New daily habit" required><button class="btn btn-primary" type="submit">Add</button><div class="form-error" data-error></div></form>
+      ${active.length?active.map(habitRow).join('')
+        :`<div class="empty-state"><strong>No habits yet</strong><p>Start with one small, repeatable thing — a walk, mobility, reading, lights out on time.</p><button class="btn btn-primary btn-small" data-action="add-habit">Add your first habit</button></div>`}
+      </div></section>`
+    +(archived.length?`<section class="section-card plan-group habits-archived"><div class="plan-group-head"><div><h3>Archived</h3><p>Paused habits. Restore one any time — its history is kept.</p></div></div>
+      <div class="plan-group-body">${archived.map(h=>`<div class="habit-row archived"><div class="task-main"><strong>${esc(h.title)}</strong><div class="task-meta"><span class="task-date">${esc(habitCadenceLabel(h))}</span><span class="task-date">${h.total_checkins} check-in${h.total_checkins===1?'':'s'} total</span></div></div>
+        <div class="task-actions"><button class="btn btn-ghost btn-small" data-habit-restore="${h.id}">Restore</button>
+        <button class="task-icon-btn danger" data-habit-delete="${h.id}" aria-label="Delete habit: ${esc(h.title)}">${icon('trash')}</button></div></div>`).join('')}</div></section>`:'');
+}
+function openHabitModal(habit=null){
+  const cadence=habit?habit.cadence:'daily';
+  const days=habit?habit.weekdays:[0,1,2,3,4];
+  showModal(habit?'Edit habit':'Add habit','One check-in a day. Streaks are encouragement, not pressure.',
+    `<form data-form="habit" ${habit?`data-id="${habit.id}"`:''} class="form-stack">
+      <div class="field"><label>TITLE</label><input name="title" maxlength="120" placeholder="e.g. Morning mobility" value="${habit?esc(habit.title):''}" required></div>
+      <div class="field"><label>HOW OFTEN</label><select name="cadence" id="habitCadence">
+        <option value="daily" ${cadence==='daily'?'selected':''}>Every day</option>
+        <option value="weekdays" ${cadence==='weekdays'?'selected':''}>Specific weekdays</option></select></div>
+      <div class="field ${cadence==='weekdays'?'':'hidden'}" id="habitWeekdays"><label>DAYS</label>
+        <div class="weekday-picker">${WEEKDAY_NAMES.map((name,i)=>`<label class="weekday-chip"><input type="checkbox" name="weekdays" value="${i}" ${days.includes(i)?'checked':''}><span>${name}</span></label>`).join('')}</div></div>
+      <div class="form-error" data-error></div>
+      <button class="btn btn-primary btn-wide" type="submit">${habit?'Save changes':'Add habit'}</button></form>`);
+}
+async function toggleHabitCheckin(id,date,done,btn){
+  btn.disabled=true;
+  try{await api(`/habits/${id}/checkin`,{method:'POST',body:{date,completed:!done}});await renderHabits()}
+  catch(e){btn.disabled=false;toast(e.message,'error')}
+}
+async function setHabitArchived(id,archived){
+  try{await api(`/habits/${id}`,{method:'PUT',body:{archived}});toast(archived?'Habit archived. Its history is kept.':'Habit restored.');await renderHabits()}
+  catch(e){toast(e.message,'error')}
+}
+async function deleteHabit(id){
+  const h=S.habits.find(x=>x.id===id);
+  if(!confirm(`Delete “${h?h.title:'this habit'}” and its check-in history? Archiving keeps the history instead.`))return;
+  try{await api(`/habits/${id}`,{method:'DELETE'});toast('Habit deleted.');await renderHabits()}
+  catch(e){toast(e.message,'error')}
+}
+
+/* Focus timer: remaining time is always derived from timestamps, so tab
+   throttling or leaving the view cannot drift it. This is a timer only --
+   it does not block other apps. */
+const F={plannedMinutes:25,label:'',status:'idle',endsAt:null,remainingMs:25*60000,
+  startedAt:null,tick:null,pending:null,recorded:false,endMessage:''};
+function focusPlannedMs(){return F.plannedMinutes*60000}
+function focusRemainingMs(){
+  if(F.status==='running')return Math.max(0,F.endsAt-Date.now());
+  if(F.status==='done')return 0;
+  return F.remainingMs;
+}
+function focusElapsedMs(){return Math.max(0,focusPlannedMs()-focusRemainingMs())}
+function fmtClock(ms){
+  const total=Math.ceil(ms/1000);
+  const h=Math.floor(total/3600),m=Math.floor(total%3600/60),sec=total%60;
+  return h?`${h}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`
+          :`${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+}
+function fmtFocusSeconds(seconds){
+  seconds=Math.round(Number(seconds)||0);
+  if(seconds<60)return `${seconds}s`;
+  const h=Math.floor(seconds/3600),m=Math.round(seconds%3600/60);
+  return h?`${h}h ${String(m).padStart(2,'0')}m`:`${m}m`;
+}
+function stopFocusTick(){if(F.tick){clearInterval(F.tick);F.tick=null}}
+function paintFocusTimer(){
+  const time=$('#focusTime'),bar=$('#focusBar'),status=$('#focusStatus');
+  if(!time){stopFocusTick();return}
+  const remaining=focusRemainingMs();
+  time.textContent=fmtClock(remaining);
+  if(bar)bar.style.width=`${Math.min(100,focusElapsedMs()/focusPlannedMs()*100)}%`;
+  if(status)status.textContent={idle:'Ready when you are.',running:'Focusing…',paused:'Paused. Pick it back up when ready.',done:F.endMessage||'Session complete. Nice work.'}[F.status];
+}
+function startFocusTick(){
+  stopFocusTick();
+  paintFocusTimer();
+  F.tick=setInterval(()=>{
+    if(F.status==='running'&&focusRemainingMs()<=0){completeFocus();return}
+    paintFocusTimer();
+  },250);
+}
+function readFocusInputs(){
+  const label=$('#focusLabel');
+  if(label)F.label=label.value.trim().slice(0,80);
+}
+function resetFocus(minutes){
+  stopFocusTick();
+  if(minutes)F.plannedMinutes=minutes;
+  F.status='idle';F.endsAt=null;F.remainingMs=focusPlannedMs();
+  F.startedAt=null;F.pending=null;F.recorded=false;F.endMessage='';
+}
+async function saveFocusSession(payload){
+  try{
+    await api('/focus/sessions',{method:'POST',body:payload});
+    F.pending=null;F.recorded=true;if(F.endMessage.startsWith('Could not save'))F.endMessage='Session saved. Nice work.';
+    if(S.page==='focus')await renderFocus();
+    return true;
+  }catch(e){
+    F.pending=payload;F.endMessage='Could not save this session yet — retry below.';
+    toast(e.message,'error');
+    if(S.page==='focus')await renderFocus().catch(()=>{});
+    return false;
+  }
+}
+function focusPayload(completed){
+  const actual=completed?F.plannedMinutes*60:Math.max(1,Math.round(focusElapsedMs()/1000));
+  return {planned_minutes:F.plannedMinutes,actual_seconds:actual,label:F.label,
+    completed,started_at:F.startedAt?new Date(F.startedAt).toISOString():null,
+    ended_at:new Date().toISOString(),date:todayISO()};
+}
+async function completeFocus(){
+  stopFocusTick();
+  readFocusInputs();
+  F.status='done';F.remainingMs=0;F.endsAt=null;F.endMessage='Session complete. Nice work.';
+  try{navigator.vibrate?.([200,100,200])}catch{}
+  paintFocusTimer();
+  await saveFocusSession(focusPayload(true));
+}
+async function endFocusEarly(){
+  readFocusInputs();
+  if(focusElapsedMs()<1000){resetFocus();await renderFocus();return}
+  const payload=focusPayload(false);
+  stopFocusTick();
+  F.status='done';F.endMessage='Session ended and saved. Every focused minute counts.';F.endsAt=null;
+  await saveFocusSession(payload);
+}
+function focusSessionRow(session){
+  return `<div class="activity-item"><div class="activity-symbol">${icon('timer')}</div>
+    <div class="activity-main"><strong>${esc(session.label||'Focus session')}</strong>
+    <p>${esc(dayLabel(session.date))} · planned ${session.planned_minutes} min</p></div>
+    <div class="activity-value">${fmtFocusSeconds(session.actual_seconds)}<small>${session.completed?'completed':'ended early'}</small></div></div>`;
+}
+async function renderFocus(){
+  const data=await api(`/focus/sessions?date=${todayISO()}&limit=10`);
+  // A running timer that finished while we were on another view completes now.
+  if(F.status==='running'&&focusRemainingMs()<=0){await completeFocus();return}
+  const presets=[15,25,45,60];
+  const busy=F.status==='running'||F.status==='paused';
+  const controls=F.status==='idle'
+    ? `<button class="btn btn-primary focus-main-btn" data-focus="start">${icon('play')} Start focus</button>`
+    : F.status==='running'
+      ? `<button class="btn btn-primary focus-main-btn" data-focus="pause">${icon('pause')} Pause</button><button class="btn btn-ghost" data-focus="end">End &amp; save</button>`
+      : F.status==='paused'
+        ? `<button class="btn btn-primary focus-main-btn" data-focus="resume">${icon('play')} Resume</button><button class="btn btn-ghost" data-focus="end">End &amp; save</button><button class="btn btn-ghost" data-focus="reset">Discard</button>`
+        : `<button class="btn btn-primary focus-main-btn" data-focus="again">${icon('play')} Focus again</button>${F.pending?'<button class="btn btn-ghost" data-focus="retry-save">Retry saving session</button>':''}`;
+  $('#pageContent').innerHTML=pageHead('ONE THING AT A TIME','Focus',
+    'A timer for focused time. It does not block other apps — it just keeps the time honestly.')
+    +`<div class="grid two-col"><section class="section-card focus-card">
+      <div class="focus-presets" role="group" aria-label="Focus length">
+        ${presets.map(m=>`<button type="button" class="focus-preset ${F.plannedMinutes===m?'active':''}" data-focus-preset="${m}" ${busy?'disabled':''}>${m} min</button>`).join('')}
+        <span class="focus-custom"><input id="focusCustom" type="number" min="1" max="480" inputmode="numeric" placeholder="Custom" aria-label="Custom minutes" ${busy?'disabled':''}><button type="button" class="btn btn-ghost btn-small" data-focus="custom" ${busy?'disabled':''}>Set</button></span>
+      </div>
+      <div class="field focus-label-field"><label>WHAT ARE YOU FOCUSING ON? (OPTIONAL)</label>
+        <input id="focusLabel" maxlength="80" placeholder="e.g. Study, deep work, mobility" value="${esc(F.label)}" ${F.status==='done'?'disabled':''}></div>
+      <div class="focus-time" id="focusTime" aria-live="off">${fmtClock(focusRemainingMs())}</div>
+      <div class="xp-bar focus-bar-track"><span id="focusBar" style="width:${Math.min(100,focusElapsedMs()/focusPlannedMs()*100)}%"></span></div>
+      <p class="focus-status" id="focusStatus"></p>
+      <div class="focus-controls">${controls}</div>
+    </section>
+    <div class="today-side">
+      <section class="section-card xp-card"><div class="xp-top"><div><div class="eyebrow">FOCUS TODAY</div>
+        <strong>${fmtFocusSeconds(data.totals.today_seconds)}</strong>
+        <p>${data.totals.today_sessions} session${data.totals.today_sessions===1?'':'s'} today · ${fmtFocusSeconds(data.totals.week_seconds)} in the last 7 days</p></div></div></section>
+      <section class="section-card"><div class="section-head"><div><h3>RECENT SESSIONS</h3><p>Your recorded focus time</p></div></div>
+        <div class="section-body">${data.sessions.length?data.sessions.map(focusSessionRow).join('')
+          :`<div class="empty-state"><strong>No focus sessions yet</strong><p>Pick a length, press start, and your finished sessions will show up here.</p></div>`}</div></section>
+    </div></div>`;
+  paintFocusTimer();
+  if(F.status==='running')startFocusTick();else stopFocusTick();
+}
+function habitFocusClick(e){
+  let b=e.target.closest('[data-habit-checkin]');
+  if(b){toggleHabitCheckin(Number(b.dataset.habitCheckin),b.dataset.date,b.dataset.done==='1',b);return true}
+  b=e.target.closest('[data-habit-edit]');
+  if(b){const h=S.habits.find(x=>x.id===Number(b.dataset.habitEdit));if(h)openHabitModal(h);return true}
+  b=e.target.closest('[data-habit-archive]');
+  if(b){setHabitArchived(Number(b.dataset.habitArchive),true);return true}
+  b=e.target.closest('[data-habit-restore]');
+  if(b){setHabitArchived(Number(b.dataset.habitRestore),false);return true}
+  b=e.target.closest('[data-habit-delete]');
+  if(b){deleteHabit(Number(b.dataset.habitDelete));return true}
+  b=e.target.closest('[data-action="add-habit"]');
+  if(b){openHabitModal();return true}
+  b=e.target.closest('[data-focus-preset]');
+  if(b){readFocusInputs();resetFocus(Number(b.dataset.focusPreset));renderFocus().catch(err=>toast(err.message,'error'));return true}
+  b=e.target.closest('[data-focus]');
+  if(b){
+    const action=b.dataset.focus;
+    if(action==='custom'){
+      const value=Number($('#focusCustom')?.value);
+      if(!Number.isInteger(value)||value<1||value>480){toast('Choose a whole number of minutes from 1 to 480.','error');return true}
+      readFocusInputs();resetFocus(value);renderFocus().catch(err=>toast(err.message,'error'));
+    }
+    if(action==='start'||action==='resume'){
+      readFocusInputs();
+      if(!F.startedAt)F.startedAt=Date.now();
+      F.status='running';F.endsAt=Date.now()+F.remainingMs;
+      renderFocus().catch(err=>toast(err.message,'error'));
+    }
+    if(action==='pause'){
+      readFocusInputs();
+      F.remainingMs=focusRemainingMs();F.status='paused';F.endsAt=null;stopFocusTick();
+      renderFocus().catch(err=>toast(err.message,'error'));
+    }
+    if(action==='end')endFocusEarly();
+    if(action==='reset'){
+      if(focusElapsedMs()>60000&&!confirm('Discard this focus session without saving it?'))return true;
+      readFocusInputs();resetFocus();renderFocus().catch(err=>toast(err.message,'error'));
+    }
+    if(action==='again'){if(F.pending&&!confirm('This session has not saved yet. Discard it and start again?'))return true;const label=F.label;resetFocus(F.plannedMinutes);F.label=label;renderFocus().catch(err=>toast(err.message,'error'))}
+    if(action==='retry-save'&&F.pending)saveFocusSession(F.pending);
+    return true;
+  }
+  return false;
+}
+
+/* ---- AI Coach (Stage 6): backed by /api/coach/*, disabled by default ----
+   When the server has no provider configured this view says so honestly:
+   no fake replies, input disabled. User and coach text is always escaped. */
+function coachBubble(m){
+  const mine=m.role==='user';
+  return `<div class="coach-msg ${mine?'mine':'coach'}"><div class="coach-msg-label">${mine?'YOU':'RIVL COACH'}</div><p>${esc(m.content)}</p><small>${esc(dateAgo(m.created_at))}</small></div>`;
+}
+async function renderCoach(){
+  const [status,history]=await Promise.all([api('/coach/status'),api('/coach/history')]);
+  const messages=history.messages||[];
+  const clearBtn=messages.length?`<button class="btn btn-ghost btn-small" data-action="clear-coach-history">${icon('trash')} Clear history</button>`:'';
+  const head=pageHead('DIRECT. CONSTRUCTIVE. HONEST.','Coach',
+    status.configured
+      ? 'Ask about training, habits, focus or planning your week. The coach sees a summary of your recent activity, habits, open tasks and focus time — never your email or your friends’ data.'
+      : 'A coach for training, habits, focus and consistency — once it is switched on.',
+    clearBtn);
+  if(!status.configured){
+    $('#pageContent').innerHTML=head+`<section class="section-card coach-card">
+      <div class="coach-off">
+        <div class="empty-symbol">✳</div>
+        <strong>AI Coach isn’t switched on yet.</strong>
+        <p>No AI provider is configured on the server, so the coach can’t reply — and it won’t pretend to. Nothing you type here is sent anywhere or saved. When a provider is chosen and switched on by the server operator, this page becomes a real conversation.</p>
+        <p class="tiny muted">In the meantime, Today, Habits and Focus keep working exactly as they do now.</p>
+      </div>
+      ${messages.length?`<div class="coach-messages" id="coachMessages">${messages.map(coachBubble).join('')}</div>`:''}
+      <form data-form="coach" class="coach-compose">
+        <textarea name="content" maxlength="2000" rows="2" placeholder="Coach is not configured yet" aria-label="Message for the coach" disabled></textarea>
+        <button class="btn btn-primary" type="submit" disabled>${icon('send')} Send</button>
+      </form>
+    </section>`;
+    return;
+  }
+  $('#pageContent').innerHTML=head+`<section class="section-card coach-card">
+    <div class="coach-status"><span class="live-chip"><span class="live-dot"></span> COACH ON</span>${status.model?`<span class="tiny muted">${esc(status.model)}</span>`:''}</div>
+    <div class="coach-messages" id="coachMessages">
+      ${messages.length?messages.map(coachBubble).join('')
+        :`<div class="empty-state"><strong>No conversation yet</strong><p>Ask something like “How should I structure this week?” or “I’ve been inconsistent — where do I restart?”</p></div>`}
+    </div>
+    <div class="form-error coach-error" id="coachError" role="alert"></div>
+    <form data-form="coach" class="coach-compose">
+      <textarea name="content" maxlength="2000" rows="2" placeholder="Ask your coach…" aria-label="Message for the coach" required></textarea>
+      <button class="btn btn-primary" type="submit" id="coachSend">${icon('send')} Send</button>
+    </form>
+    <p class="tiny muted coach-privacy">When you send a message, the server shares a summary of your last 7 days of activity, your habits and streaks, up to 10 open task titles, your focus totals and this conversation with the configured AI provider. Your email and friends’ data are never sent. The coach is not a medical professional.</p>
+  </section>`;
+  const box=$('#coachMessages');if(box)box.scrollTop=box.scrollHeight;
+}
+async function clearCoachHistory(){
+  if(!confirm('Clear your whole coach conversation history? This cannot be undone.'))return;
+  try{await api('/coach/history',{method:'DELETE'});toast('Coach history cleared.');await renderCoach()}
+  catch(e){toast(e.message,'error')}
+}
+async function submitCoachMessage(form){
+  const field=form.querySelector('textarea[name="content"]');
+  const content=String(field?.value||'').trim();
+  if(!content)return;
+  const btn=form.querySelector('button[type="submit"]');
+  const errorBox=$('#coachError');
+  const box=$('#coachMessages');
+  if(errorBox)errorBox.textContent='';
+  if(btn){btn.disabled=true;btn.innerHTML='Thinking…'}
+  if(field)field.disabled=true;
+  let optimistic=null;
+  if(box){
+    box.querySelector('.empty-state')?.remove();
+    optimistic=document.createElement('div');
+    optimistic.innerHTML=coachBubble({role:'user',content,created_at:new Date().toISOString()});
+    box.append(optimistic.firstElementChild);
+    const waiting=document.createElement('div');
+    waiting.className='coach-msg coach coach-waiting';waiting.id='coachWaiting';
+    waiting.innerHTML='<div class="coach-msg-label">RIVL COACH</div><p>Thinking…</p>';
+    box.append(waiting);
+    box.scrollTop=box.scrollHeight;
+  }
+  try{
+    const data=await api('/coach/message',{method:'POST',body:{content,date:todayISO()}});
+    $('#coachWaiting')?.remove();
+    if(box&&data.message){
+      const node=document.createElement('div');
+      node.innerHTML=coachBubble(data.message);
+      box.append(node.firstElementChild);
+      box.scrollTop=box.scrollHeight;
+    }
+    if(field)field.value='';
+  }catch(e){
+    $('#coachWaiting')?.remove();
+    // Nothing was saved server-side on failure, so drop the optimistic
+    // bubble and hand the text back for editing/retry.
+    if(box&&box.lastElementChild&&box.lastElementChild.classList.contains('mine'))box.lastElementChild.remove();
+    if(errorBox)errorBox.textContent=e.message;else toast(e.message,'error');
+    if(/not configured/i.test(e.message))await renderCoach().catch(()=>{});
+  }finally{
+    if(btn){btn.disabled=false;btn.innerHTML=`${icon('send')} Send`}
+    if(field){field.disabled=false;field.focus()}
+  }
+}
+
 async function renderChallenges(){const d=await api('/challenges');S.challenges=d.challenges;const active=d.challenges.filter(x=>x.joined&&new Date(x.ends_at)>=new Date());const discover=d.challenges.filter(x=>!x.joined&&new Date(x.ends_at)>=new Date());const past=d.challenges.filter(x=>new Date(x.ends_at)<new Date());$('#pageContent').innerHTML=pageHead('THE SCOREBOARD','Competitions','Pick a sport. Pick a side. Put your work on the board.',`<button class="btn btn-ghost" data-action="join-code">Join with code</button><button class="btn btn-primary" data-action="new-challenge">${icon('plus')} Create competition</button>`)+`<div class="section-head" style="padding:0 0 13px;border:0"><div><h3>YOUR COMPETITIONS <span class="tag">${active.length} ACTIVE</span></h3><p>Challenges you have joined</p></div></div>${active.length?`<div class="grid competition-grid">${active.map(challengeCard).join('')}</div>`:`<div class="section-card"><div class="empty-state"><div class="empty-symbol">♜</div><strong>Your next rivalry starts here.</strong><p>Create your own challenge or join one with an invite code.</p><button class="btn btn-primary btn-small" data-action="new-challenge">Create first competition</button></div></div>`}<div style="height:26px"></div><div class="section-head" style="padding:0 0 13px;border:0"><div><h3>DISCOVER <span class="tag neutral">OPEN TO JOIN</span></h3><p>Public competitions from the community</p></div></div>${discover.length?`<div class="grid competition-grid">${discover.map(challengeCard).join('')}</div>`:`<div class="section-card"><div class="empty-state"><strong>No public challenges available right now</strong><p>Invite your friends to a competition you create.</p></div></div>`}${past.length?`<div style="height:26px"></div><div class="section-head" style="padding:0 0 13px;border:0"><h3>COMPLETED</h3></div><div class="grid competition-grid">${past.slice(0,4).map(challengeCard).join('')}</div>`:''}`}
 function challengeCard(c){return `<article class="competition-card"><div class="competition-card-top"><span class="tag">${c.mode==='allrounder'?'ALL-ROUNDER':esc(metricName(c.metric).toUpperCase())}</span><span class="tiny muted">${c.joined?'JOINED':'OPEN'}</span></div><h3>${esc(c.title)}</h3><p>${esc(c.description||'A competition built to keep you moving.')}</p><div class="competition-meta"><span>♟ ${c.member_count} athletes</span><span>◷ ${new Date(c.ends_at).toLocaleDateString()}</span><span>${sportName(c.sport)}</span></div><div class="competition-bottom"><strong>BY ${esc(c.creator_name||c.creator_username)}</strong><button class="btn ${c.joined?'btn-ghost':'btn-primary'} btn-small" data-challenge="${c.id}">${c.joined?'View board':'Join challenge'} ↗</button></div></article>`}
 async function openChallenge(id){try{const [d,b,m]=await Promise.all([api(`/challenges/${id}`),api(`/challenges/${id}/leaderboard`),api(`/challenges/${id}/messages`)]);S.selectedChallenge=id;const ch=d.challenge;const mine=d.joined;const lb=b.leaderboard;const ranks=lb.map((r,i)=>`<tr class="${r.id===S.user.id?'me-row':''}"><td class="rank-cell">${String(i+1).padStart(2,'0')}</td><td><div class="member-cell">${avatar(r)}<span>${esc(r.display_name)}${r.id===S.user.id?' <span class="tag">YOU</span>':''}</span></div></td><td>${r.entries}</td><td class="score-cell">${nfmt(r.score,1)} pts</td></tr>`).join('');$('#pageContent').innerHTML=pageHead('COMPETITION DETAIL',esc(ch.title),esc(ch.description||'Keep stacking points.'),`<button class="btn btn-ghost" data-page="compete">${icon('back')} Back</button>${mine?`<button class="btn btn-primary" data-action="log">${icon('plus')} Log activity</button>`:`<button class="btn btn-primary" data-action="join-challenge" data-id="${id}">Join challenge</button>`}`)+`<div class="challenge-detail"><div class="section-card"><div class="section-head"><div><h3>LIVE LEADERBOARD</h3><p>${lb.length} athletes · ${ch.mode==='allrounder'?'Points across multiple sports':metricName(ch.metric)}</p></div><span class="live-chip"><span class="live-dot"></span> LIVE</span></div><div class="section-body" style="padding-top:6px"><table class="leaderboard-table"><thead><tr><th>#</th><th>ATHLETE</th><th>LOGS</th><th>SCORE</th></tr></thead><tbody>${ranks||'<tr><td colspan="4">No scores yet. Be the first to log.</td></tr>'}</tbody></table></div></div><div class="section-card"><div class="section-head"><div><h3>CHALLENGE DETAILS</h3><p>Rules and invite</p></div></div><div class="section-body"><div class="metric-list" style="grid-template-columns:1fr 1fr"><div class="metric-tile"><small>STARTS</small><strong style="font-size:12px">${new Date(ch.starts_at).toLocaleDateString()}</strong></div><div class="metric-tile"><small>ENDS</small><strong style="font-size:12px">${new Date(ch.ends_at).toLocaleDateString()}</strong></div></div><div class="divider"></div><div class="tiny muted">SPORT</div><strong style="font-size:11px">${sportName(ch.sport)}</strong><div class="divider"></div><div class="tiny muted">SCORING</div><p class="tiny" style="line-height:1.6;color:#aeb8ae">${ch.mode==='allrounder'?'Mixed-sport points. Each metric earns points using the challenge weights.':`Highest total ${metricName(ch.metric).toLowerCase()} wins.`}</p><div class="squad-code"><span>INVITE CODE</span><strong>${esc(ch.invite_code)}</strong><button class="text-btn" data-copy="${esc(ch.invite_code)}">COPY</button></div></div></div></div><div style="height:16px"></div><section class="section-card"><div class="section-head"><div><h3>CHALLENGE CHAT</h3><p>Talk strategy, share sessions, keep it respectful.</p></div></div><div class="section-body"><div id="challengeChatMessages" class="chat-messages" style="min-height:100px;max-height:250px;padding:5px 0">${m.messages.map(messageRow).join('')||'<div class="tiny muted">No messages yet. Start the conversation.</div>'}</div>${mine?`<form data-form="challenge-chat" data-id="${id}" class="chat-compose" style="padding:12px 0 0"><input name="body" placeholder="Message the group…" maxlength="500" required><button class="btn btn-primary" type="submit">${icon('send')}</button></form>`:'<p class="tiny muted">Join the competition to chat with participants.</p>'}</div></section>`; }catch(e){toast(e.message,'error')}}
@@ -63,18 +449,25 @@ async function renderStats(){
 async function renderSquads(){const d=await api('/squads');let list=d.squads;$('#pageContent').innerHTML=pageHead('YOUR TEAMS','Squads','Private spaces for your crew. Share a code and build your own locker room.',`<button class="btn btn-ghost" data-action="join-squad">Join squad</button><button class="btn btn-primary" data-action="new-squad">${icon('plus')} Create squad</button>`)+`${list.length?`<div class="grid competition-grid">${list.map(s=>`<div class="squad-card"><div class="competition-card-top"><span class="tag">PRIVATE SQUAD</span><span class="tiny muted">${s.member_count} MEMBERS</span></div><h3 style="font-size:17px;margin:17px 0 6px">${esc(s.name)}</h3><p class="muted tiny">${esc(s.description||'Your people, your space.')}</p><div class="squad-code"><span>${esc(s.invite_code)}</span><button class="text-btn" data-copy="${esc(s.invite_code)}">COPY</button></div><button class="btn btn-ghost btn-wide" data-squad="${s.id}">Open squad chat ↗</button></div>`).join('')}</div>`:`<div class="section-card"><div class="empty-state"><div class="empty-symbol">⬡</div><strong>Build your locker room.</strong><p>Create a private squad, invite your friends with a code and keep conversations in one place.</p><button class="btn btn-primary btn-small" data-action="new-squad">Create your first squad</button></div></div>`}`}
 async function openSquad(id){const d=await api(`/squads/${id}/messages`);S.selectedSquad=id;const sq=(await api('/squads')).squads.find(x=>x.id===id);$('#pageContent').innerHTML=pageHead('SQUAD CHAT',esc(sq?.name||'Squad'),'Private conversation for your team.',`<button class="btn btn-ghost" data-page="squads">${icon('back')} All squads</button>`)+`<div class="section-card"><div class="chat-messages" id="squadMessages" style="min-height:310px">${d.messages.map(messageRow).join('')||'<div class="tiny muted">Start the conversation.</div>'}</div><form data-form="squad-chat" data-id="${id}" class="chat-compose"><input name="body" placeholder="Message your squad…" maxlength="500" required><button class="btn btn-primary" type="submit">${icon('send')}</button></form></div>`}
 function messageRow(m){return `<div class="message-bubble ${m.user_id===S.user.id?'mine':''}">${esc(m.body)}<small>${esc(m.display_name||m.username||'Athlete')} · ${dateAgo(m.created_at)}</small></div>`}
-async function renderProfile(){const [st,fr]=await Promise.all([api('/stats'),api('/friends')]);const native=!!window.Capacitor?.isNativePlatform?.();const platform=window.Capacitor?.getPlatform?.()||'web';$('#pageContent').innerHTML=pageHead('ATHLETE PROFILE','Your profile','Manage how you show up on RIVL.',`<button class="btn btn-ghost" data-action="logout">Sign out</button>`)+`<div class="profile-cover"></div><div class="profile-main"><div class="profile-name-line"><div class="profile-big-avatar">${S.user.avatar_url?`<img src="${esc(assetUrl(S.user.avatar_url))}">`:esc(initials(S.user.display_name))}</div><button class="btn btn-ghost btn-small" data-action="edit-profile">Edit profile</button></div><h2>${esc(S.user.display_name)}</h2><div class="profile-handle">@${esc(S.user.username)} · LEVEL ${st.level} · ${nfmt(st.xp,0)} XP</div><p class="profile-bio">${esc(S.user.bio||'No bio yet. Add a line about your sports and what you’re working towards.')}</p><div class="profile-stats"><div><strong>${st.activity_count}</strong><small>ACTIVITIES</small></div><div><strong>${fr.friends.length}</strong><small>FRIENDS</small></div><div><strong>${st.streak}</strong><small>DAY STREAK</small></div></div></div><div class="section-card"><div class="section-head"><div><h3>HEALTH DATA</h3><p>Connect your phone's health service</p></div><span class="tag ${native?'':'neutral'}">${native?esc(platform.toUpperCase()):'NATIVE APP'}</span></div><div class="section-body"><p class="tiny muted">Import supported activity data from ${platform==='ios'?'Apple Health':platform==='android'?'Health Connect':'Apple Health or Health Connect'} into your RIVL log. You choose which permissions to grant. Manual logging always remains available.</p>${native?`<div class="form-grid"><button class="btn btn-primary" data-action="connect-health">Connect health data</button><button class="btn btn-ghost" data-action="sync-health">Sync now</button><button class="btn btn-ghost" data-action="disconnect-health">Disconnect</button></div>`:`<p class="tiny muted">Health syncing is available in the native Android/iPhone builds, not in this browser preview.</p>`}<div class="divider"></div><p class="tiny muted">RIVL syncs when you open the app after connecting. Background sync and automatic wearable-specific verification are not enabled yet.</p><div data-health-status class="tiny muted" aria-live="polite"></div></div></div><div class="section-card"><div class="section-head"><div><h3>ACCOUNT</h3><p>Your RIVL athlete details</p></div></div><div class="section-body"><div class="settings-grid"><div><div class="tiny muted">EMAIL</div><strong class="tiny">Private account detail</strong></div><div><div class="tiny muted">USERNAME</div><strong class="tiny">@${esc(S.user.username)}</strong></div></div><div class="divider"></div><p class="tiny muted">Keep your profile respectful. You can block or report users from the app. Imported activities are identified by their source. Competition results depend on the activity data provided by the connected service.</p></div></div>`}
+async function renderProfile(){const [st,fr]=await Promise.all([api('/stats'),api('/friends')]);const native=!!window.Capacitor?.isNativePlatform?.();const platform=window.Capacitor?.getPlatform?.()||'web';$('#pageContent').innerHTML=pageHead('ATHLETE PROFILE','Your profile','Manage how you show up on RIVL.',`<button class="btn btn-ghost" data-action="logout">Sign out</button>`)+`<div class="profile-cover"></div><div class="profile-main"><div class="profile-name-line"><div class="profile-big-avatar">${S.user.avatar_url?`<img src="${esc(assetUrl(S.user.avatar_url))}">`:esc(initials(S.user.display_name))}</div><button class="btn btn-ghost btn-small" data-action="edit-profile">Edit profile</button></div><h2>${esc(S.user.display_name)}</h2><div class="profile-handle">@${esc(S.user.username)} · LEVEL ${st.level} · ${nfmt(st.xp,0)} XP</div><p class="profile-bio">${esc(S.user.bio||'No bio yet. Add a line about your sports and what you’re working towards.')}</p><div class="profile-stats"><div><strong>${st.activity_count}</strong><small>ACTIVITIES</small></div><div><strong>${fr.friends.length}</strong><small>FRIENDS</small></div><div><strong>${st.streak}</strong><small>DAY STREAK</small></div></div></div><div class="section-card"><div class="section-head"><div><h3>HEALTH DATA</h3><p>Connect your phone's health service</p></div><span class="tag ${native?'':'neutral'}">${native?esc(platform.toUpperCase()):'NATIVE APP'}</span></div><div class="section-body"><p class="tiny muted">Import daily steps and workouts (with distance where recorded) from ${platform==='ios'?'Apple Health':platform==='android'?'Health Connect':'Apple Health or Health Connect'} into your RIVL log. RIVL asks only for steps, distance and workouts — no heart rate, sleep, weight or calories. You choose which permissions to grant, and manual logging always remains available.</p>${native?`<div class="form-grid"><button class="btn btn-primary" data-action="connect-health">Connect health data</button><button class="btn btn-ghost" data-action="sync-health">Sync now</button>${platform==='android'?`<button class="btn btn-ghost" data-action="open-health">Open Health Connect</button>`:''}<button class="btn btn-ghost" data-action="disconnect-health">Disconnect</button></div>`:`<p class="tiny muted">Health syncing is available in the native Android/iPhone builds, not in this browser preview.</p>`}<div class="divider"></div><p class="tiny muted">RIVL syncs when you open the app after connecting, or when you tap Sync now. Background sync is not enabled yet, and wearable data only arrives if your phone's health service already has it.</p><div data-health-status class="health-status" data-state="${native?'idle':'unavailable'}" aria-live="polite"><span class="health-dot"></span><span class="health-status-text">${native?esc(healthInitialStatusText()):'<strong>Not available here.</strong> Open the installed RIVL app to connect health data.'}</span></div></div></div><div class="section-card"><div class="section-head"><div><h3>ACCOUNT</h3><p>Your RIVL athlete details</p></div></div><div class="section-body"><div class="settings-grid"><div><div class="tiny muted">EMAIL</div><strong class="tiny">Private account detail</strong></div><div><div class="tiny muted">USERNAME</div><strong class="tiny">@${esc(S.user.username)}</strong></div></div><div class="divider"></div><p class="tiny muted">Keep your profile respectful. You can block or report users from the app. Imported activities are identified by their source. Competition results depend on the activity data provided by the connected service.</p></div></div>`;refreshHealthStatus()}
 function openLog(){showModal('Log an activity','Add a session to your training log. It will automatically count toward eligible competitions.',`<form data-form="log" class="form-stack"><div class="form-grid"><div class="field"><label>SPORT</label><select name="sport"><option value="running">Running</option><option value="walking">Walking</option><option value="gym">Gym / weights</option><option value="bodyweight">Bodyweight</option><option value="krav_maga">Krav Maga</option><option value="cycling">Cycling</option><option value="swimming">Swimming</option><option value="football">Football</option><option value="tennis">Tennis</option><option value="other">Other</option></select></div><div class="field"><label>MEASURE</label><select name="metric"><option value="distance_km">Distance (km)</option><option value="minutes">Active minutes</option><option value="steps">Steps</option><option value="reps">Reps</option><option value="volume_kg">Volume lifted (kg)</option><option value="sessions">Sessions</option></select></div></div><div class="field"><label>ACTIVITY TITLE</label><input name="title" placeholder="e.g. Easy 5K, Krav Maga class, Upper body" maxlength="70" required></div><div class="form-grid"><div class="field"><label>VALUE</label><input name="value" type="number" min="0.01" max="10000000" step="any" placeholder="e.g. 5" required></div><div class="field"><label>DURATION (MINUTES)</label><input name="duration_min" type="number" min="0" max="2000" step="1" placeholder="Optional"></div></div><div class="field"><label>NOTE (OPTIONAL)</label><textarea name="note" maxlength="300" placeholder="How did it go?"></textarea></div><div class="field"><label>PROOF PHOTO (OPTIONAL)</label><label class="upload-label"><input type="file" name="image" accept="image/jpeg,image/png,image/webp">${icon('camera')} Add a photo or screenshot</label><div data-preview></div></div><div data-error class="form-error"></div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" type="submit">Save activity ↗</button></div></form>`)}
 function openNewChallenge(){let end=new Date(Date.now()+7*86400000);let endLocal=new Date(end.getTime()-end.getTimezoneOffset()*60000).toISOString().slice(0,16);let startLocal=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16);showModal('Create a competition','Build the rules. Your friends bring the rivalry.',`<form data-form="create-challenge" class="form-stack"><div class="field"><label>COMPETITION NAME</label><input name="title" placeholder="e.g. The weekly grind" maxlength="65" required></div><div class="field"><label>DESCRIPTION</label><textarea name="description" placeholder="What are you competing for?" maxlength="240"></textarea></div><div class="form-grid"><div class="field"><label>SPORT</label><select name="sport"><option value="any">Any sport</option><option value="running">Running</option><option value="walking">Walking</option><option value="gym">Gym</option><option value="bodyweight">Bodyweight</option><option value="krav_maga">Krav Maga</option><option value="cycling">Cycling</option><option value="swimming">Swimming</option><option value="football">Football</option><option value="tennis">Tennis</option><option value="other">Other</option></select></div><div class="field"><label>SCORING STYLE</label><select name="mode" id="challengeMode"><option value="allrounder">All-rounder points</option><option value="metric">One metric wins</option></select></div></div><div id="metricOptions" class="field hidden"><label>SCORING METRIC</label><select name="metric"><option value="distance_km">Total distance</option><option value="minutes">Active minutes</option><option value="steps">Steps</option><option value="reps">Reps</option><option value="volume_kg">Volume lifted</option><option value="sessions">Sessions</option></select></div><div id="weightOptions" class="section-card" style="padding:13px"><div class="tiny muted" style="margin-bottom:10px">POINTS PER UNIT · MIXED SPORTS</div><div class="form-grid"><div class="field"><label>1 KM</label><input name="w_distance" type="number" value="10" min="0" max="100" step=".1"></div><div class="field"><label>1 ACTIVE MIN</label><input name="w_minutes" type="number" value="1" min="0" max="100" step=".1"></div><div class="field"><label>1,000 STEPS</label><input name="w_steps" type="number" value="1" min="0" max="100" step=".1"></div><div class="field"><label>1 REP</label><input name="w_reps" type="number" value="0.2" min="0" max="100" step=".1"></div><div class="field"><label>1 KG LIFTED</label><input name="w_volume" type="number" value="0.002" min="0" max="100" step=".001"></div><div class="field"><label>1 SESSION</label><input name="w_sessions" type="number" value="5" min="0" max="100" step=".1"></div></div><p class="tiny muted" style="margin:10px 0 0">Set the points so different activities can compete on one board. You can tune every value.</p></div><div class="form-grid"><div class="field"><label>START</label><input name="starts_at" type="datetime-local" value="${startLocal}" required></div><div class="field"><label>END</label><input name="ends_at" type="datetime-local" value="${endLocal}" required></div></div><div class="field"><label>WHO CAN JOIN?</label><select name="visibility"><option value="public">Public challenge</option><option value="friends">Friends / invite only</option><option value="private">Private with invite code</option></select></div><div data-error class="form-error"></div><div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" type="submit">Create challenge ↗</button></div></form>`)}
 async function registerNativeLifecycle(){if(nativeLifecycleReady||!window.Capacitor?.isNativePlatform?.())return;nativeLifecycleReady=true;try{const {App}=await import('@capacitor/app');await App.addListener('appStateChange',state=>{if(state.isActive)autoSyncHealth()})}catch(e){console.warn('RIVL app lifecycle listener unavailable',e)}}
 async function autoSyncHealth(){if(!window.Capacitor?.isNativePlatform?.()||localStorage.getItem('rivl.health.autoSync')!=='true'||healthSyncBusy)return;const last=Number(localStorage.getItem('rivl.health.lastSync')||0);if(Date.now()-last<5*60*1000)return;await syncHealth({silent:true})}
-async function connectHealth(){const box=document.querySelector('[data-health-status]');if(box)box.textContent='Requesting health permissions…';try{if(!window.RIVLHealth)throw new Error('Native health integration is not loaded.');await window.RIVLHealth.connect();localStorage.setItem('rivl.health.autoSync','true');if(box)box.textContent='Health access connected. Reading recent activity…';localStorage.removeItem('rivl.health.lastSync');await syncHealth({silent:true});toast('Health access connected')}catch(e){if(box)box.textContent=e.message;toast(e.message,'error')}}
-async function syncHealth({silent=false}={}){if(healthSyncBusy)return;healthSyncBusy=true;const box=document.querySelector('[data-health-status]');if(box&&!silent)box.textContent='Reading recent health data…';try{if(!window.RIVLHealth)throw new Error('Native health integration is not loaded.');const result=await window.RIVLHealth.readRecent();if(!result.activities.length){localStorage.setItem('rivl.health.lastSync',String(Date.now()));if(box)box.textContent='No supported recent activities were found.';return}const saved=await api('/activity-imports',{method:'POST',body:{source:result.source,activities:result.activities}});localStorage.setItem('rivl.health.lastSync',String(Date.now()));if(box)box.textContent=`Imported ${saved.imported}, updated ${saved.updated||0}, skipped ${saved.duplicates} duplicates${saved.rejected?`, rejected ${saved.rejected}`:''}.`;if(!silent){toast(`Imported ${saved.imported} activities`);await renderProfile()}}catch(e){if(box)box.textContent=e.message;if(!silent)toast(e.message,'error')}finally{healthSyncBusy=false}}
-async function disconnectHealth(){const box=document.querySelector('[data-health-status]');try{localStorage.setItem('rivl.health.autoSync','false');if(!window.RIVLHealth)throw new Error('Native health integration is not loaded.');const result=await window.RIVLHealth.disconnect();if(box)box.textContent=result.permissionRevoked?'Health Connect access disconnected.':'RIVL sync paused. To revoke Apple Health permission, open iPhone Settings → Health → Data Access & Devices.';toast(result.permissionRevoked?'Health connection disconnected':'Health sync paused')}catch(e){if(box)box.textContent=e.message;toast(e.message,'error')}}
+function healthLastSyncText(){const last=Number(localStorage.getItem('rivl.health.lastSync')||0);return last?`Last synced ${new Date(last).toLocaleString()}.`:''}
+function healthInitialStatusText(){if(localStorage.getItem('rivl.health.autoSync')==='true'){const last=healthLastSyncText();return last?`Ready. ${last}`:'Ready to sync.'}return 'Not connected yet. Connect to choose what RIVL may read.'}
+function setHealthStatus(state,html,action){const box=document.querySelector('[data-health-status]');if(!box)return;box.dataset.state=state;box.innerHTML=`<span class="health-dot"></span><span class="health-status-text">${html}</span>${action?`<button class="btn btn-ghost btn-small" data-action="${action}">${action==='open-health'?'Open Health Connect':'Try again'}</button>`:''}`}
+function healthErrorStatus(e){const kind=e?.kind||'error';const action=kind==='unavailable'||kind==='denied'?'open-health':'retry-health';const label={unavailable:'Not available.',denied:'Permission denied.',privacy:'Privacy page needed.','permission-request':'Permission request failed.',error:'Sync failed.'}[kind]||'Sync failed.';setHealthStatus(kind==='denied'?'denied':kind==='unavailable'?'unavailable':'error',`<strong>${label}</strong> ${esc(e.message||'Something went wrong.')} ${esc(healthLastSyncText())}`,window.Capacitor?.getPlatform?.()==='android'?action:'retry-health')}
+async function refreshHealthStatus(){if(!window.Capacitor?.isNativePlatform?.()||!window.RIVLHealth?.status)return;try{const s=await window.RIVLHealth.status();if(s.platform==='android'&&!s.available){setHealthStatus('unavailable','<strong>Not available.</strong> Health Connect is not available on this device. Install or update Health Connect, then try again.','retry-health');return}if(s.granted){const missing=Object.entries(s.granted).filter(([,ok])=>!ok).map(([name])=>name);if(missing.length===3&&localStorage.getItem('rivl.health.autoSync')==='true'){setHealthStatus('denied','<strong>Permission denied.</strong> RIVL cannot read steps, distance or workouts. Allow access in Health Connect, then try again.','open-health');return}if(missing.length&&localStorage.getItem('rivl.health.autoSync')==='true'){setHealthStatus('ready',`<strong>Ready, partly.</strong> ${esc(missing.join(', '))} permission is off, so that data will not sync. ${esc(healthLastSyncText())}`,'open-health');return}if(!missing.length){setHealthStatus(localStorage.getItem('rivl.health.lastSync')?'synced':'ready',`<strong>Ready.</strong> ${esc(healthLastSyncText()||'Tap Sync now to import recent activity.')}`);return}}if(localStorage.getItem('rivl.health.autoSync')==='true')setHealthStatus('ready',`<strong>Ready.</strong> ${esc(healthLastSyncText()||'Tap Sync now to import recent activity.')}`)}catch(e){/* Status is advisory; connect/sync surface real errors. */}}
+async function retryHealth(){if(localStorage.getItem('rivl.health.autoSync')==='true')await syncHealth();else await connectHealth()}
+async function openHealthConnect(){try{if(!window.RIVLHealth?.openHealthConnect)throw new Error('Health Connect settings are only available in the Android app.');await window.RIVLHealth.openHealthConnect()}catch(e){healthErrorStatus(e);toast(e.message,'error')}}
+async function connectHealth(){setHealthStatus('syncing','<strong>Connecting…</strong> Waiting for the health permission screen.');try{if(!window.RIVLHealth)throw new Error('Native health integration is not loaded.');const result=await window.RIVLHealth.connect();localStorage.setItem('rivl.health.autoSync','true');localStorage.removeItem('rivl.health.lastSync');if(result.partial){setHealthStatus('ready',`<strong>Connected, partly.</strong> ${esc((result.missing||[]).join(', '))} permission is off, so that data will not sync. Reading recent activity…`,'open-health')}else setHealthStatus('syncing','<strong>Connected.</strong> Reading recent activity…');await syncHealth({silent:true});toast('Health access connected')}catch(e){localStorage.setItem('rivl.health.autoSync','false');healthErrorStatus(e);toast(e.message,'error')}}
+async function syncHealth({silent=false}={}){if(healthSyncBusy)return;healthSyncBusy=true;if(!silent||document.querySelector('[data-health-status]'))setHealthStatus('syncing',`<strong>Syncing…</strong> Reading recent health data. ${esc(healthLastSyncText())}`);try{if(!window.RIVLHealth)throw new Error('Native health integration is not loaded.');const result=await window.RIVLHealth.readRecent();const warnings=result.warnings||[];if(!result.activities.length){localStorage.setItem('rivl.health.lastSync',String(Date.now()));setHealthStatus('synced',`<strong>Synced.</strong> No supported recent activities were found. ${esc(healthLastSyncText())}${warnings.length?` ${esc(warnings.join(' '))}`:''}`,warnings.length?'retry-health':'');return}let imported=0,updated=0,duplicates=0,rejected=0;for(let i=0;i<result.activities.length;i+=200){const saved=await api('/activity-imports',{method:'POST',body:{source:result.source,activities:result.activities.slice(i,i+200)}});imported+=saved.imported||0;updated+=saved.updated||0;duplicates+=saved.duplicates||0;rejected+=saved.rejected||0}localStorage.setItem('rivl.health.lastSync',String(Date.now()));setHealthStatus('synced',`<strong>Synced.</strong> Imported ${imported}, updated ${updated}, skipped ${duplicates} duplicates${rejected?`, rejected ${rejected}`:''}. ${esc(healthLastSyncText())}${warnings.length?` ${esc(warnings.join(' '))}`:''}`,warnings.length?'retry-health':'');if(!silent)toast(`Imported ${imported} activities`)}catch(e){healthErrorStatus(e);if(!silent)toast(e.message,'error')}finally{healthSyncBusy=false}}
+async function disconnectHealth(){try{localStorage.setItem('rivl.health.autoSync','false');if(!window.RIVLHealth)throw new Error('Native health integration is not loaded.');const result=await window.RIVLHealth.disconnect();setHealthStatus('idle',result.permissionRevoked?'<strong>Disconnected.</strong> Health Connect access has been revoked. Manual logging still works.':'<strong>Sync paused.</strong> To revoke Apple Health permission, open iPhone Settings → Health → Data Access & Devices.');toast(result.permissionRevoked?'Health connection disconnected':'Health sync paused')}catch(e){healthErrorStatus(e);toast(e.message,'error')}}
 function showModal(title,sub,html,wide=false){$('#modalRoot').innerHTML=`<div class="modal-backdrop" data-backdrop><div class="modal ${wide?'wide':''}" role="dialog" aria-modal="true"><div class="modal-head"><div><div class="eyebrow">RIVL WORKSPACE</div><h2>${title}</h2><p class="tiny muted" style="margin:5px 0 0">${sub}</p></div><button class="modal-close" data-close>×</button></div><div class="modal-body">${html}</div></div></div>`}
 function closeModal(){$('#modalRoot').innerHTML=''}
 function modalClick(e){if(e.target.matches('[data-close]')||e.target.matches('[data-backdrop]')){closeModal();return}const nav=e.target.closest('[data-page]');if(nav){closeModal();navigate(nav.dataset.page);return}const accept=e.target.closest('[data-accept]');if(accept){acceptRequest(Number(accept.dataset.accept)).then(()=>openNotifications());return}const add=e.target.closest('[data-send-request]');if(add){sendRequest(Number(add.dataset.sendRequest),add);return}const c=e.target.closest('[data-copy]');if(c){navigator.clipboard?.writeText(c.dataset.copy).then(()=>toast('Copied invite code')).catch(()=>toast('Invite code: '+c.dataset.copy));}}
-function modalChange(e){if(e.target.id==='challengeMode'){let single=e.target.value==='metric';$('#metricOptions').classList.toggle('hidden',!single);$('#weightOptions').classList.toggle('hidden',single)}if(e.target.type==='file'){const input=e.target,preview=input.closest('.field')?.querySelector('[data-preview]')||input.closest('form')?.querySelector('[data-preview]');if(preview)preview.innerHTML=input.files[0]?`<div class="tiny muted" style="margin-top:7px">Selected: ${esc(input.files[0].name)}</div>`:''}}
+function modalChange(e){if(e.target.id==='habitCadence'){$('#habitWeekdays')?.classList.toggle('hidden',e.target.value!=='weekdays')}if(e.target.id==='challengeMode'){let single=e.target.value==='metric';$('#metricOptions').classList.toggle('hidden',!single);$('#weightOptions').classList.toggle('hidden',single)}if(e.target.type==='file'){const input=e.target,preview=input.closest('.field')?.querySelector('[data-preview]')||input.closest('form')?.querySelector('[data-preview]');if(preview)preview.innerHTML=input.files[0]?`<div class="tiny muted" style="margin-top:7px">Selected: ${esc(input.files[0].name)}</div>`:''}}
 async function imageData(file){if(!file)return '';if(!['image/jpeg','image/png','image/webp'].includes(file.type))throw new Error('Choose a JPG, PNG or WebP image.');let bmp=await createImageBitmap(file);let scale=Math.min(1,1600/Math.max(bmp.width,bmp.height));let canvas=document.createElement('canvas');canvas.width=Math.round(bmp.width*scale);canvas.height=Math.round(bmp.height*scale);let ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bmp,0,0,canvas.width,canvas.height);let quality=.85,url=canvas.toDataURL('image/jpeg',quality);while(url.length>2700000&&quality>.45){quality-=.1;url=canvas.toDataURL('image/jpeg',quality)}return url}
 async function uploadFile(file){if(!file||!file.size)return '';const data_url=await imageData(file);return (await api('/upload',{method:'POST',body:{data_url}})).url}
 async function modalSubmit(e){const form=e.target.closest('form[data-form]');if(!form)return;e.preventDefault();const type=form.dataset.form;const fd=new FormData(form);let btn=form.querySelector('button[type=submit]');if(btn)btn.disabled=true;const fail=err=>{let n=form.querySelector('[data-error]');if(n)n.textContent=err.message;else toast(err.message,'error');if(btn)btn.disabled=false};try{
@@ -89,9 +482,14 @@ async function modalSubmit(e){const form=e.target.closest('form[data-form]');if(
  if(type==='join-code'){let d=await api('/challenges/join',{method:'POST',body:{invite_code:fd.get('invite_code')}});closeModal();toast('You joined the competition.');await openChallenge(d.challenge_id)}
  if(type==='new-squad'){let d=await api('/squads',{method:'POST',body:{name:fd.get('name'),description:fd.get('description')}});closeModal();toast('Squad created. Code: '+d.invite_code);await renderSquads()}
  if(type==='join-squad'){await api('/squads/join',{method:'POST',body:{invite_code:fd.get('invite_code')}});closeModal();toast('You joined the squad.');await renderSquads()}
+ if(type==='habit'){const cadence=fd.get('cadence')||'daily';const payload={title:fd.get('title'),cadence,weekdays:cadence==='weekdays'?fd.getAll('weekdays').map(Number):[]};if(form.dataset.id)await api(`/habits/${form.dataset.id}`,{method:'PUT',body:payload});else await api('/habits',{method:'POST',body:payload});closeModal();toast(form.dataset.id?'Habit updated.':'Habit added.');await renderHabits()}
+ if(type==='task'){const payload={title:fd.get('title'),notes:fd.get('notes')||'',due_date:fd.get('due_date')||null,priority:fd.get('priority')||'normal'};if(form.dataset.id)await api(`/tasks/${form.dataset.id}`,{method:'PUT',body:payload});else await api('/tasks',{method:'POST',body:payload});closeModal();toast(form.dataset.id?'Task updated.':'Task added.');await refreshTaskView()}
  }catch(err){fail(err)}}
-function pageClick(e){let b=e.target.closest('[data-page]');if(b){navigate(b.dataset.page);return}b=e.target.closest('[data-action]');if(b){let a=b.dataset.action;if(a==='log')openLog();if(a==='new-challenge')openNewChallenge();if(a==='join-code')openJoinCode();if(a==='find-friends')openFindFriends();if(a==='new-squad')openNewSquad();if(a==='join-squad')openJoinSquad();if(a==='edit-profile')openEditProfile();if(a==='connect-health')connectHealth();if(a==='sync-health')syncHealth();if(a==='disconnect-health')disconnectHealth();if(a==='logout')logout();if(a==='reload-page')renderPage(S.page);if(a==='join-challenge')joinChallenge(Number(b.dataset.id));if(a==='report-post')reportPost(Number(b.dataset.id));return}b=e.target.closest('[data-challenge]');if(b){openChallenge(Number(b.dataset.challenge));return}b=e.target.closest('[data-accept]');if(b){acceptRequest(Number(b.dataset.accept));return}b=e.target.closest('[data-send-request]');if(b){sendRequest(Number(b.dataset.sendRequest),b);return}b=e.target.closest('[data-message-user]');if(b){S.selectedFriend=Number(b.dataset.messageUser);navigate('messages');return}b=e.target.closest('[data-select-friend]');if(b){S.selectedFriend=Number(b.dataset.selectFriend);renderMessages();return}b=e.target.closest('[data-react]');if(b){reactPost(Number(b.dataset.react));return}b=e.target.closest('[data-squad]');if(b){openSquad(Number(b.dataset.squad));return}b=e.target.closest('[data-copy]');if(b){navigator.clipboard?.writeText(b.dataset.copy).then(()=>toast('Copied')).catch(()=>toast(b.dataset.copy));return}}
+function pageClick(e){if(habitFocusClick(e))return;let tb=e.target.closest('[data-task-toggle]');if(tb){toggleTask(Number(tb.dataset.taskToggle),tb);return}tb=e.target.closest('[data-task-edit]');if(tb){const t=S.tasks.find(x=>x.id===Number(tb.dataset.taskEdit));if(t)openTaskModal(t);return}tb=e.target.closest('[data-task-delete]');if(tb){deleteTask(Number(tb.dataset.taskDelete));return}let b=e.target.closest('[data-page]');if(b){navigate(b.dataset.page);return}b=e.target.closest('[data-action]');if(b){let a=b.dataset.action;if(a==='log')openLog();if(a==='add-task')openTaskModal(null,b.dataset.date);if(a==='new-challenge')openNewChallenge();if(a==='join-code')openJoinCode();if(a==='find-friends')openFindFriends();if(a==='new-squad')openNewSquad();if(a==='join-squad')openJoinSquad();if(a==='edit-profile')openEditProfile();if(a==='connect-health')connectHealth();if(a==='sync-health')syncHealth();if(a==='disconnect-health')disconnectHealth();if(a==='retry-health')retryHealth();if(a==='open-health')openHealthConnect();if(a==='logout')logout();if(a==='reload-page')renderPage(S.page);if(a==='clear-coach-history')clearCoachHistory();if(a==='join-challenge')joinChallenge(Number(b.dataset.id));if(a==='report-post')reportPost(Number(b.dataset.id));return}b=e.target.closest('[data-challenge]');if(b){openChallenge(Number(b.dataset.challenge));return}b=e.target.closest('[data-accept]');if(b){acceptRequest(Number(b.dataset.accept));return}b=e.target.closest('[data-send-request]');if(b){sendRequest(Number(b.dataset.sendRequest),b);return}b=e.target.closest('[data-message-user]');if(b){S.selectedFriend=Number(b.dataset.messageUser);navigate('messages');return}b=e.target.closest('[data-select-friend]');if(b){S.selectedFriend=Number(b.dataset.selectFriend);renderMessages();return}b=e.target.closest('[data-react]');if(b){reactPost(Number(b.dataset.react));return}b=e.target.closest('[data-squad]');if(b){openSquad(Number(b.dataset.squad));return}b=e.target.closest('[data-copy]');if(b){navigator.clipboard?.writeText(b.dataset.copy).then(()=>toast('Copied')).catch(()=>toast(b.dataset.copy));return}}
 async function pageSubmit(e){const f=e.target.closest('form[data-form]');if(!f)return;e.preventDefault();const type=f.dataset.form;const fd=new FormData(f);try{
+ if(type==='coach'){await submitCoachMessage(f);return}
+ if(type==='quick-habit'){const title=String(fd.get('title')||'').trim();if(!title)return;const btn=f.querySelector('button[type=submit]');if(btn)btn.disabled=true;try{await api('/habits',{method:'POST',body:{title,cadence:'daily'}});await renderHabits()}catch(err){if(btn)btn.disabled=false;const n=f.querySelector('[data-error]');if(n)n.textContent=err.message;else toast(err.message,'error')}}
+ if(type==='quick-task'){const title=String(fd.get('title')||'').trim();if(!title)return;const btn=f.querySelector('button[type=submit]');if(btn)btn.disabled=true;try{await api('/tasks',{method:'POST',body:{title,due_date:todayISO(),priority:fd.get('priority')||'normal'}});await renderToday()}catch(err){if(btn)btn.disabled=false;const n=f.querySelector('[data-error]');if(n)n.textContent=err.message;else toast(err.message,'error')}}
  if(type==='friend-search'){const d=await api('/users/search?q='+encodeURIComponent(fd.get('q')));$('#friendSearchResults').innerHTML=d.users.map(u=>`<div class="friend-row">${avatar(u)}<div class="friend-details"><strong>${esc(u.display_name)}</strong><small>@${esc(u.username)}</small></div><button class="btn btn-ghost btn-small" data-send-request="${u.id}">Add friend</button></div>`).join('')||'<div class="tiny muted">No athletes found.</div>';}
  if(type==='post'){const media=await uploadFile(fd.get('image'));await api('/posts',{method:'POST',body:{body:fd.get('body'),media_url:media}});toast('Posted to your community.');await renderSocial();}
  if(type==='dm'){const media=await uploadFile(fd.get('image'));await api('/messages',{method:'POST',body:{user_id:Number(f.dataset.id),body:fd.get('body'),media_url:media}});f.reset();await loadDM(Number(f.dataset.id));}

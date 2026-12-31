@@ -1,4 +1,31 @@
-/* Native health bridge. This module is harmless in a normal browser/PWA. */
+/* Native health bridge. This module is harmless in a normal browser/PWA.
+ *
+ * Android (Health Connect):
+ *   - Permissions for steps / distance / exercise sessions are requested in
+ *     one Health Connect screen through RIVL's own Kotlin bridge
+ *     (native/android/RIVLHealthConnectPlugin.kt + MainActivity.kt), using
+ *     the official PermissionController contract. This deliberately avoids
+ *     @capacitor/health-fitness 1.0.5's requestHealthPermissions() on
+ *     Android: that call failed on a Galaxy A55 with "There was an error
+ *     requesting the variable permissions", and the plugin exposes no
+ *     availability or granted-permission check to diagnose it with.
+ *   - Daily steps are read with the plugin's getData() (STEPS is a real,
+ *     supported Android variable in 1.0.5). Workouts and their distance are
+ *     read by the Kotlin bridge, because the plugin's getWorkoutData() is
+ *     iOS-only in 1.0.5 (it rejects as UNIMPLEMENTED on Android).
+ *   - If the Kotlin bridge is missing (older APK), connect() falls back to
+ *     the plugin request below so the button still does something real.
+ *
+ * iOS (Apple Health):
+ *   - Permissions and reads go through @capacitor/health-fitness, whose
+ *     workout query is iOS-only. Request/read shapes follow the installed
+ *     1.0.5 type definitions: every descriptor is a JSON-encoded string.
+ *
+ * Nothing here claims a wearable (CMF Watch, Garmin, ...) works: RIVL only
+ * reads whatever the phone's Health Connect / Apple Health already holds,
+ * and only after the user grants permission. This path still needs a
+ * physical-device test before it can be called verified.
+ */
 const DAY = 24 * 60 * 60 * 1000;
 let CapacitorAPI = null;
 try { CapacitorAPI = (await import('@capacitor/core')).Capacitor; window.Capacitor = CapacitorAPI; } catch { /* Plain browser/PWA: native plugins are unavailable. */ }
@@ -43,6 +70,7 @@ export function sportFrom(value='') {
   if (s.includes('martial') || s.includes('kickbox') || s.includes('boxing')) return 'krav_maga';
   return 'other';
 }
+export const SPORT_LABELS = { running:'Running', walking:'Walking', cycling:'Cycling', swimming:'Swimming', football:'Football', tennis:'Tennis', gym:'Gym', krav_maga:'Krav Maga', bodyweight:'Bodyweight', other:'Workout' };
 function stableId(prefix, value) {
   const str = String(value || '').trim();
   return `${prefix}:${str || 'unknown'}`.slice(0, 180);
@@ -72,7 +100,7 @@ export function workoutItems(result) {
       source_id: stableId('workout', externalId || signature), sport,
       metric: distanceKm && distanceKm > 0 ? 'distance_km' : 'sessions',
       value: distanceKm && distanceKm > 0 ? distanceKm : 1,
-      title: `${sport === 'other' ? 'Workout' : sport[0].toUpperCase()+sport.slice(1)} · Apple Health`,
+      title: `${SPORT_LABELS[sport] || 'Workout'} · Apple Health`,
       duration_min: duration, started_at: iso(start)
     };
   }).filter(Boolean);
@@ -92,7 +120,7 @@ export function pointsFromQuery(result) {
     const rawValue = first(value, ['Value','value','Total','total','Sum','sum','Count','count','Quantity','quantity']);
     const date = toDate(rawDate), number = safeNum(rawValue);
     if (date && number !== null && number > 0) found.push({date, value:number, unit:String(first(value,['Unit','unit'])||'')});
-    for (const [key, child] of Object.entries(value)) {
+    for (const child of Object.values(value)) {
       if (child && (Array.isArray(child) || typeof child === 'object')) visit(child, depth+1);
     }
   };
@@ -101,41 +129,177 @@ export function pointsFromQuery(result) {
   for (const point of found) unique.set(`${point.date.toISOString().slice(0,10)}|${point.value}`, point);
   return [...unique.values()];
 }
+/* One steps activity per UTC day. If a query returns several buckets for a
+ * day, keep the largest total rather than summing overlapping buckets. */
+export function stepActivities(result, sourceLabel) {
+  const byDay = new Map();
+  for (const point of pointsFromQuery(result)) {
+    const date = new Date(point.date); date.setUTCHours(0,0,0,0);
+    const day = date.toISOString().slice(0,10);
+    const value = Math.round(point.value);
+    if (value > 0 && value > (byDay.get(day)?.value || 0)) {
+      byDay.set(day, { source_id: stableId('steps', day), sport:'walking', metric:'steps', value,
+        title:`Daily steps · ${sourceLabel}`, duration_min:0, started_at:iso(date) });
+    }
+  }
+  return [...byDay.values()].sort((a,b) => a.started_at.localeCompare(b.started_at));
+}
+export function dedupeActivities(activities) {
+  const byId = new Map();
+  for (const activity of activities || []) {
+    if (activity?.source_id) byId.set(activity.source_id, activity);
+  }
+  return [...byId.values()];
+}
+
+/* The exact @capacitor/health-fitness 1.0.5 request shape (see its
+ * dist/esm/definitions.d.ts): JSON-encoded descriptor strings, AccessType
+ * READ/WRITE/READWRITE, groups covering fitness/health/profile variables.
+ * RIVL asks for individual variables only — never a whole group, so no
+ * heart-rate, sleep, weight, calorie or profile data is ever requested.
+ * workoutVariables is iOS-only; Android never reads it. */
+export function healthPermissionRequest(platform) {
+  const group = (isActive) => JSON.stringify({ IsActive: !!isActive, AccessType: 'READ' });
+  return {
+    customPermissions: JSON.stringify(platform === 'android'
+      ? [{ Variable: 'STEPS', AccessType: 'READ' }, { Variable: 'DISTANCE', AccessType: 'READ' }]
+      : [{ Variable: 'STEPS', AccessType: 'READ' }]),
+    allVariables: group(false),
+    fitnessVariables: group(false),
+    healthVariables: group(false),
+    profileVariables: group(false),
+    workoutVariables: group(platform === 'ios')
+  };
+}
+
+/* Turn native/plugin failures into a small set of UI states. The original
+ * plugin message is kept in `detail` so a device test can still see it. */
+export function classifyHealthError(error) {
+  const message = String(error?.message || error || 'Health sync failed.');
+  const code = String(error?.code || '');
+  const lower = message.toLowerCase();
+  let kind = 'error';
+  if (code === 'HC_UNAVAILABLE' || lower.includes('health connect is not available') ||
+      lower.includes('not available on this device') || lower.includes('requires the installed')) kind = 'unavailable';
+  else if (code === 'HC_PERMISSION_DENIED' || lower.includes('permission') && (lower.includes('denied') || lower.includes('not granted') || lower.includes('does not have'))) kind = 'denied';
+  else if (lower.includes('error requesting the variable permissions') || code.startsWith('OS-PLUG-HLFT')) kind = 'permission-request';
+  else if (lower.includes('privacy')) kind = 'privacy';
+  const friendly = {
+    unavailable: 'Health Connect is not available on this device. Install or update Health Connect, then try again.',
+    denied: 'Health permission was not granted. You can allow steps, distance and workouts in Health Connect, then try again.',
+    'permission-request': 'Health Connect could not open the permission request. Check Health Connect is installed and updated, then try again.',
+    privacy: 'Health Connect needs RIVL to have a public HTTPS privacy-policy page before it can request access.',
+    error: message
+  }[kind];
+  const wrapped = new Error(friendly);
+  wrapped.kind = kind;
+  wrapped.code = code || undefined;
+  wrapped.detail = message;
+  return wrapped;
+}
+const isBridgeMissing = (error) => /not implemented|unimplemented|no such plugin|plugin.*not.*found/i.test(String(error?.message || error || ''));
 
 async function plugin() {
   const Capacitor = CapacitorAPI || (await import('@capacitor/core')).Capacitor;
-  if (!Capacitor.isNativePlatform()) throw new Error('Health syncing requires the installed RIVL Android or iPhone app.');
+  if (!Capacitor.isNativePlatform()) {
+    const error = new Error('Health syncing requires the installed RIVL Android or iPhone app.');
+    error.kind = 'unavailable';
+    throw error;
+  }
   CapacitorAPI = Capacitor; window.Capacitor = Capacitor;
   const { HealthFitness } = await import('@capacitor/health-fitness');
   return { Capacitor, HealthFitness };
 }
+async function kotlinBridge() {
+  const { registerPlugin } = await import('@capacitor/core');
+  return registerPlugin('RIVLHealthConnect');
+}
+
+/* Android availability + granted permissions, straight from Health
+ * Connect via the Kotlin bridge. Returns null when the bridge is absent
+ * (older APK) so callers can fall back instead of failing. */
+async function androidStatus() {
+  try {
+    const bridge = await kotlinBridge();
+    const status = await bridge.getStatus();
+    return {
+      platform: 'android',
+      available: !!status?.available,
+      sdkStatus: status?.sdkStatus || 'unknown',
+      granted: {
+        steps: !!status?.granted?.steps,
+        distance: !!status?.granted?.distance,
+        exercise: !!status?.granted?.exercise
+      }
+    };
+  } catch (error) {
+    if (isBridgeMissing(error)) return null;
+    throw classifyHealthError(error);
+  }
+}
+
+async function status() {
+  let Capacitor;
+  try { ({ Capacitor } = await plugin()); }
+  catch (error) { return { platform: 'web', available: false, granted: null, kind: 'unavailable', message: error.message }; }
+  const platform = Capacitor.getPlatform();
+  if (platform !== 'android') return { platform, available: true, granted: null };
+  const android = await androidStatus();
+  return android || { platform, available: true, granted: null, bridgeMissing: true };
+}
 
 async function connect() {
   const { Capacitor, HealthFitness } = await plugin();
-  if (Capacitor.getPlatform() === 'android' && !/^https:\/\//i.test(window.RIVL_CONFIG?.PRIVACY_URL || '')) {
-    throw new Error('Health Connect needs RIVL to have a public HTTPS privacy-policy page before it can request access.');
-  }
   const platform = Capacitor.getPlatform();
-  await HealthFitness.requestHealthPermissions({
-    customPermissions: JSON.stringify(platform === 'android' ? [
-      { Variable: 'STEPS', AccessType: 'READ' },
-      { Variable: 'DISTANCE', AccessType: 'READ' }
-    ] : [
-      { Variable: 'STEPS', AccessType: 'READ' }
-    ]),
-    allVariables: JSON.stringify({ IsActive: false, AccessType: 'READ' }),
-    fitnessVariables: JSON.stringify({ IsActive: false, AccessType: 'READ' }),
-    healthVariables: JSON.stringify({ IsActive: false, AccessType: 'READ' }),
-    profileVariables: JSON.stringify({ IsActive: false, AccessType: 'READ' }),
-    workoutVariables: JSON.stringify({ IsActive: platform === 'ios', AccessType: 'READ' })
-  });
   if (platform === 'android') {
-    const { registerPlugin } = await import('@capacitor/core');
-    const RIVLHealthConnect = registerPlugin('RIVLHealthConnect');
-    const result = await RIVLHealthConnect.requestWorkoutReadPermission();
-    if (!result?.granted) throw new Error('Workout access was not granted in Health Connect.');
+    if (!/^https:\/\//i.test(window.RIVL_CONFIG?.PRIVACY_URL || '')) {
+      const error = new Error('Health Connect needs RIVL to have a public HTTPS privacy-policy page before it can request access.');
+      error.kind = 'privacy';
+      throw error;
+    }
+    const before = await androidStatus();
+    if (before && !before.available) {
+      const error = new Error('Health Connect is not available on this device. Install or update Health Connect and try again.');
+      error.kind = 'unavailable'; error.sdkStatus = before.sdkStatus;
+      throw error;
+    }
+    if (before) {
+      // One native Health Connect screen for exactly the three read
+      // permissions declared in the manifest.
+      let result;
+      try {
+        const bridge = await kotlinBridge();
+        result = await bridge.requestPermissions();
+      } catch (error) {
+        if (!isBridgeMissing(error)) throw classifyHealthError(error);
+        result = null;
+      }
+      if (result) {
+        const granted = {
+          steps: !!result.granted?.steps,
+          distance: !!result.granted?.distance,
+          exercise: !!result.granted?.exercise
+        };
+        const missing = Object.entries(granted).filter(([, ok]) => !ok).map(([name]) => name);
+        if (missing.length === 3) {
+          const error = new Error('Health permission was not granted in Health Connect.');
+          error.kind = 'denied'; error.granted = granted; error.missing = missing;
+          throw error;
+        }
+        return { platform, granted, missing, partial: missing.length > 0 };
+      }
+    }
+    // Older APK without the Kotlin bridge: plugin request, then the legacy
+    // exercise-only launcher if it exists.
+    try {
+      await HealthFitness.requestHealthPermissions(healthPermissionRequest(platform));
+    } catch (error) { throw classifyHealthError(error); }
+    return { platform, granted: null, missing: [], partial: false, legacy: true };
   }
-  return { platform };
+  try {
+    await HealthFitness.requestHealthPermissions(healthPermissionRequest(platform));
+  } catch (error) { throw classifyHealthError(error); }
+  return { platform, granted: null, missing: [], partial: false };
 }
 
 async function readRecent() {
@@ -143,38 +307,89 @@ async function readRecent() {
   const platform = Capacitor.getPlatform();
   const start = new Date(Date.now() - 30 * DAY);
   const end = new Date(Date.now() + DAY);
-  const query = (variable) => HealthFitness.getData({ parameters: JSON.stringify({
-    Variable: variable, StartDate: iso(start), EndDate: iso(end), TimeUnit: 'DAY',
+  const querySteps = () => HealthFitness.getData({ parameters: JSON.stringify({
+    Variable: 'STEPS', StartDate: iso(start), EndDate: iso(end), TimeUnit: 'DAY',
     OperationType: 'SUM', TimeUnitLength: 1, AdvancedQueryReturnType: 'ALL_DATA', AdvancedQueryResultType: 'RAW_DATA'
   }) });
-  const stepsResult = await query('STEPS');
+
   if (platform === 'ios') {
-    const result = await HealthFitness.getWorkoutData({ parameters: JSON.stringify({ WorkoutTypeVariables: [], StartDate: iso(start), EndDate: iso(end) }) });
-    const activities = workoutItems(result);
-    for (const p of pointsFromQuery(stepsResult)) {
-      const date = new Date(p.date); date.setUTCHours(0,0,0,0);
-      activities.push({ source_id: stableId('steps', date.toISOString().slice(0,10)), sport:'walking', metric:'steps', value:Math.round(p.value), title:'Daily steps · Apple Health', duration_min:0, started_at:iso(date) });
+    const warnings = [];
+    let activities = [];
+    try {
+      const result = await HealthFitness.getWorkoutData({ parameters: JSON.stringify({ WorkoutTypeVariables: [], StartDate: iso(start), EndDate: iso(end) }) });
+      activities = workoutItems(result);
+    } catch (error) { warnings.push(classifyHealthError(error).message); }
+    try {
+      activities.push(...stepActivities(await querySteps(), 'Apple Health'));
+    } catch (error) { warnings.push(classifyHealthError(error).message); }
+    if (!activities.length && warnings.length) throw classifyHealthError(new Error(warnings[0]));
+    return { source: 'healthkit', activities: dedupeActivities(activities), warnings };
+  }
+
+  const android = await androidStatus();
+  if (android && !android.available) {
+    const error = new Error('Health Connect is not available on this device. Install or update Health Connect and try again.');
+    error.kind = 'unavailable'; error.sdkStatus = android.sdkStatus;
+    throw error;
+  }
+  const granted = android?.granted || null;
+  if (granted && !granted.steps && !granted.exercise) {
+    const error = new Error('RIVL does not have permission to read steps or workouts from Health Connect.');
+    error.kind = 'denied'; error.granted = granted;
+    throw error;
+  }
+  const warnings = [];
+  const activities = [];
+  if (!granted || granted.exercise) {
+    try {
+      const bridge = await kotlinBridge();
+      const sessionResult = await bridge.readWorkouts({ days: 30 });
+      if (Array.isArray(sessionResult?.activities)) activities.push(...sessionResult.activities);
+    } catch (error) {
+      warnings.push(isBridgeMissing(error)
+        ? 'Workout import is not available in this build yet; steps can still sync.'
+        : classifyHealthError(error).message);
     }
-    return { source: 'healthkit', activities };
+  } else {
+    warnings.push('Workout permission is off in Health Connect, so only steps were read.');
   }
-  const { registerPlugin } = await import('@capacitor/core');
-  const RIVLHealthConnect = registerPlugin('RIVLHealthConnect');
-  const sessionResult = await RIVLHealthConnect.readWorkouts({ days: 30 });
-  const activities = Array.isArray(sessionResult?.activities) ? sessionResult.activities : [];
-  for (const p of pointsFromQuery(stepsResult)) {
-    const date = new Date(p.date); date.setUTCHours(0,0,0,0);
-    activities.push({ source_id: stableId('steps', date.toISOString().slice(0,10)), sport:'walking', metric:'steps', value:Math.round(p.value), title:'Daily steps · Health Connect', duration_min:0, started_at:iso(date) });
+  if (!granted || granted.steps) {
+    try {
+      activities.push(...stepActivities(await querySteps(), 'Health Connect'));
+    } catch (error) { warnings.push(classifyHealthError(error).message); }
+  } else {
+    warnings.push('Steps permission is off in Health Connect, so only workouts were read.');
   }
-  return { source: 'health_connect', activities };
+  if (!activities.length && warnings.length && granted && (granted.steps || granted.exercise)) {
+    // Permission exists but every read failed: surface it as an error with
+    // retry, not as a successful empty sync.
+    const error = new Error(warnings[0]);
+    error.kind = 'error'; error.warnings = warnings;
+    throw error;
+  }
+  return { source: 'health_connect', activities: dedupeActivities(activities), warnings, granted };
 }
 
 async function disconnect() {
   const { Capacitor, HealthFitness } = await plugin();
   if (Capacitor.getPlatform() === 'android') {
-    await HealthFitness.disconnectFromHealthConnect();
+    try { await HealthFitness.disconnectFromHealthConnect(); }
+    catch (error) { throw classifyHealthError(error); }
     return { permissionRevoked: true };
   }
   return { permissionRevoked: false };
 }
 
-window.RIVLHealth = { connect, readRecent, disconnect };
+async function openHealthConnect() {
+  const { Capacitor, HealthFitness } = await plugin();
+  if (Capacitor.getPlatform() !== 'android') {
+    const error = new Error('Health Connect settings are only available in the Android app.');
+    error.kind = 'unavailable';
+    throw error;
+  }
+  try { await HealthFitness.openHealthConnect(); }
+  catch (error) { throw classifyHealthError(error); }
+  return { opened: true };
+}
+
+window.RIVLHealth = { connect, readRecent, disconnect, status, openHealthConnect };
