@@ -1,12 +1,25 @@
 name: Build RIVL Android APK
 
+# Stage 1 (rivl-2027-upgrade): the full source is committed in this repo, so
+# the workflow builds from the repo root. All former build-time sed/CSS/JS
+# patches now live in the real source files:
+# - minSdk 26 + Health Connect manifest permissions: scripts/configure-native.mjs
+# - mobile/safe-area CSS + hidden demo login: web/styles.css
+# - SystemBars config: capacitor.config.ts
+# - health variable descriptors: web/native-health.js
+# - typescript: package.json devDependencies
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - '.github/workflows/build-rivl-apk.yml'
-      - 'RIVL-mobile-project.zip'
+      - 'capacitor.config.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'native/**'
+      - 'scripts/**'
+      - 'web/**'
 
 permissions:
   contents: read
@@ -19,16 +32,11 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Extract the RIVL project archive
-        run: |
-          set -euo pipefail
-          test -s RIVL-mobile-project.zip
-          unzip -q RIVL-mobile-project.zip -d .
-          test -f RIVL-mobile-project/package.json
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
       - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
@@ -39,57 +47,50 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME"
           ls "$ANDROID_HOME/platforms" || true
       - name: Install JavaScript dependencies
-        working-directory: RIVL-mobile-project
-        run: npm install --no-audit --no-fund && npm install -D typescript --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Run project tests
-        working-directory: RIVL-mobile-project
         run: npm test
       - name: Generate and configure native Android project
-        working-directory: RIVL-mobile-project
         env:
           RIVL_API_URL: https://rivl-api.onrender.com
           RIVL_PRIVACY_URL: https://rivl-api.onrender.com/privacy.html
         run: npm run setup:native
-      - name: Raise minSdk to 26 for Health Connect library
+      - name: Verify generated Android manifest health permissions
         run: |
-          sed -i 's/minSdkVersion = 24/minSdkVersion = 26/' RIVL-mobile-project/android/variables.gradle
-          grep minSdkVersion RIVL-mobile-project/android/variables.gradle
-          sed -i 's/import androidx.health.connect.client.permission.PermissionController/import androidx.health.connect.client.PermissionController/' RIVL-mobile-project/native/android/MainActivity.kt
-          printf '\nhtml,body{overflow-x:hidden;max-width:100vw}img,svg{max-width:100%%}@media(max-width:820px){.auth-panel{padding:20px 18px}.auth-panel-inner h1{font-size:28px}.page-heading h1{font-size:21px}.hero-card h2{font-size:22px}.topbar{padding:0 12px}.page-content{padding:18px 12px 90px}}\n' >> RIVL-mobile-project/web/styles.css
-          printf '\n.topbar{padding-top:env(safe-area-inset-top);height:calc(61px + env(safe-area-inset-top))}.btn{justify-content:center;text-align:center}.heading-actions{display:grid;grid-template-columns:1fr 1fr;width:100%%}#demoLogin,.demo-divider{display:none!important}.auth-panel{padding-top:calc(26px + env(safe-area-inset-top))}\n' >> RIVL-mobile-project/web/styles.css
-          printf '\n@media(max-width:820px){.page-content{padding-top:44px}.topbar{padding-top:34px;height:95px}}\n' >> RIVL-mobile-project/web/styles.css
-          sed -i 's#<application#<uses-permission android:name="android.permission.health.READ_STEPS" /><uses-permission android:name="android.permission.health.READ_DISTANCE" /><application#' RIVL-mobile-project/android/app/src/main/AndroidManifest.xml
-          grep -o 'android.permission.health.[A-Z_]*' RIVL-mobile-project/android/app/src/main/AndroidManifest.xml
-          sed -i "s/StatusBar: {/SystemBars: { insetsHandling: 'css', hidden: false, animation: 'NONE',/" RIVL-mobile-project/capacitor.config.ts
-          grep -A2 SystemBars RIVL-mobile-project/capacitor.config.ts
-          grep -c rivl-api RIVL-mobile-project/web/runtime-config.js || true
-          sed -i "s|workoutVariables:|allVariables: JSON.stringify({ IsActive: false, AccessType: 'READ' }), fitnessVariables: JSON.stringify({ IsActive: false, AccessType: 'READ' }), healthVariables: JSON.stringify({ IsActive: false, AccessType: 'READ' }), profileVariables: JSON.stringify({ IsActive: false, AccessType: 'READ' }), workoutVariables:|" RIVL-mobile-project/web/native-health.js
-          grep -n allVariables RIVL-mobile-project/web/native-health.js
+          grep -o 'android.permission.health.[A-Z_]*' android/app/src/main/AndroidManifest.xml | sort -u
+          grep minSdkVersion android/variables.gradle
       - name: Restore stable Android debug keystore
+        id: keystore
         env:
           RIVL_DEBUG_KEYSTORE_BASE64: ${{ secrets.RIVL_DEBUG_KEYSTORE_BASE64 }}
         run: |
           mkdir -p "$HOME/.android"
-          if [ -n "$RIVL_DEBUG_KEYSTORE_BASE64" ]; then echo "$RIVL_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"; else keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=RIVL, OU=Mobile, O=RIVL, C=IL"; base64 -w 0 "$HOME/.android/debug.keystore" > "$RUNNER_TEMP/rivl-debug-keystore.base64"; fi
+          if [ -n "$RIVL_DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$RIVL_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
+            echo "bootstrap=false" >> "$GITHUB_OUTPUT"
+          else
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=RIVL, OU=Mobile, O=RIVL, C=IL"
+            base64 -w 0 "$HOME/.android/debug.keystore" > "$RUNNER_TEMP/rivl-debug-keystore.base64"
+            echo "bootstrap=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Upload signing-key bootstrap
-        if: ${{ env.RIVL_DEBUG_KEYSTORE_BASE64 == '' }}
+        if: steps.keystore.outputs.bootstrap == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: rivl-signing-key-bootstrap
           path: ${{ runner.temp }}/rivl-debug-keystore.base64
           retention-days: 1
       - name: Build APK
-        working-directory: RIVL-mobile-project
         env:
           RIVL_API_URL: https://rivl-api.onrender.com
           RIVL_PRIVACY_URL: https://rivl-api.onrender.com/privacy.html
         run: npm run android:debug
       - name: Verify APK exists
-        run: test -s RIVL-mobile-project/android/app/build/outputs/apk/debug/app-debug.apk
+        run: test -s android/app/build/outputs/apk/debug/app-debug.apk
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: rivl-android-debug-apk
-          path: RIVL-mobile-project/android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
