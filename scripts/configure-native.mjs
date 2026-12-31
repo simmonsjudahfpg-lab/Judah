@@ -1,6 +1,14 @@
 import { access, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 
 const privacyUrl = (process.env.RIVL_PRIVACY_URL || '').trim().replace(/\/$/, '');
+if (privacyUrl && !/^https:\/\//i.test(privacyUrl)) {
+  throw new Error('RIVL_PRIVACY_URL must be a public HTTPS URL; Health Connect rejects permission requests without one.');
+}
+// healthfitness.config.json is read by the @capacitor/health-fitness sync
+// hook. It only knows plugin variables, so it declares READ_STEPS and
+// READ_DISTANCE; READ_EXERCISE has no plugin variable and is declared in
+// the manifest below for RIVL's Kotlin bridge. No group permissions: RIVL
+// never requests heart rate, sleep, weight, calories or profile data.
 const androidConfig = {
   permissions: { STEPS: 'Read', DISTANCE: 'Read' },
   disableBackgroundJobs: true,
@@ -85,24 +93,27 @@ async function configureAndroid() {
   }
   const manifestPath = 'android/app/src/main/AndroidManifest.xml';
   let manifest = await readFile(manifestPath, 'utf8');
-  // Only the three health permissions RIVL needs, outside <application>
-  // (READ_STEPS/READ_DISTANCE were workflow sed patches).
-  // The plugin sync hook declares every permission on first sync (before its
-  // config exists); prune everything RIVL does not use.
+  // Only the three health permissions RIVL needs, as direct children of
+  // <manifest> (outside <application>). The health-fitness sync hook
+  // declares permissions from android/healthfitness.config.json (steps and
+  // distance only; READ_EXERCISE is not a plugin variable and is added
+  // here for the Kotlin bridge), and older builds left declarations in
+  // other shapes/places. Remove every existing health declaration —
+  // self-closing or paired tags, inside or outside <application>,
+  // duplicates included — then insert exactly the three, so a stale or
+  // misplaced entry can never make Health Connect reject the request.
   const allowedHealth = ['READ_STEPS', 'READ_DISTANCE', 'READ_EXERCISE'];
-  manifest = manifest.replace(/\s*<uses-permission[^>]*android\.permission\.health\.([A-Z_]+)[^>]*\/>/g,
-    (m, name) => allowedHealth.includes(name) ? m : '');
+  manifest = manifest.replace(/\s*<uses-permission\b[^>]*android\.permission\.health\.[A-Z_]+[^>]*(?:\/>|>[\s\S]*?<\/uses-permission>)/g, '');
   const unwanted = ['POST_NOTIFICATIONS','ACTIVITY_RECOGNITION','FOREGROUND_SERVICE','FOREGROUND_SERVICE_HEALTH','HIGH_SAMPLING_RATE_SENSORS','SCHEDULE_EXACT_ALARM'];
   for (const name of unwanted) {
-    manifest = manifest.replace(new RegExp(`\\s*<uses-permission[^>]*android\\.permission\\.${name}[^>]*/>`,'g'), '');
-    manifest = manifest.replace(new RegExp(`\\s*<uses-permission[^>]*com\\.google\\.android\\.gms\\.permission\\.${name}[^>]*/>`,'g'), '');
+    manifest = manifest.replace(new RegExp(`\\s*<uses-permission\\b[^>]*android\\.permission\\.${name}[^>]*(?:\\/>|>[\\s\\S]*?</uses-permission>)`,'g'), '');
+    manifest = manifest.replace(new RegExp(`\\s*<uses-permission\\b[^>]*com\\.google\\.android\\.gms\\.permission\\.${name}[^>]*(?:\\/>|>[\\s\\S]*?</uses-permission>)`,'g'), '');
   }
-  for (const name of allowedHealth) {
-    const perm = `android.permission.health.${name}`;
-    if (!manifest.includes(perm)) {
-      manifest = manifest.replace('<application', `    <uses-permission android:name="${perm}" />\n    <application`);
-    }
-  }
+  if (!manifest.includes('<application')) throw new Error('AndroidManifest.xml has no <application> element to place health permissions before.');
+  const healthPermissions = allowedHealth
+    .map(name => `    <uses-permission android:name="android.permission.health.${name}" />`)
+    .join('\n');
+  manifest = manifest.replace('<application', `${healthPermissions}\n    <application`);
   if (!manifest.includes('com.google.android.apps.healthdata')) {
     manifest = manifest.replace('</manifest>', '    <queries>\n        <package android:name="com.google.android.apps.healthdata" />\n    </queries>\n</manifest>');
   }
@@ -121,10 +132,28 @@ async function configureAndroid() {
   const stringsPath = `${valuesDir}/strings.xml`;
   let strings = '';
   try { strings = await readFile(stringsPath, 'utf8'); } catch { strings = '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n'; }
-  const escapedUrl = privacyUrl.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-  const item = `<string name="rivl_privacy_policy_url">${escapedUrl}</string>`;
-  if (strings.includes('name="rivl_privacy_policy_url"')) strings = strings.replace(/<string name="rivl_privacy_policy_url">[\s\S]*?<\/string>/, item);
-  else strings = strings.replace('</resources>', `    ${item}\n</resources>`);
+  const escapeXml = (value) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const setString = (name, value) => {
+    const item = `<string name="${name}">${escapeXml(value)}</string>`;
+    const pattern = new RegExp(`<string name="${name}">[\\s\\S]*?</string>`);
+    if (pattern.test(strings)) strings = strings.replace(pattern, item);
+    else strings = strings.replace('</resources>', `    ${item}\n</resources>`);
+  };
+  // rivl_privacy_policy_url: opened by MainActivity for the Health Connect
+  // rationale / permission-usage intents.
+  setString('rivl_privacy_policy_url', privacyUrl);
+  // privacy_policy_url: read unconditionally by @capacitor/health-fitness
+  // on every requestHealthPermissions() call; it throws if the resource is
+  // missing and Health Connect rejects the request if it is empty. The
+  // plugin sync hook also writes it from healthfitness.config.json, but
+  // only when empty, so set the real value here as well (an empty
+  // placeholder keeps the resource present for local builds with no URL).
+  setString('privacy_policy_url', privacyUrl);
+  // Read unconditionally when the health-fitness plugin loads; a missing
+  // value crashes the app on launch. The sync hook creates these too, but
+  // configure-native also runs after the final sync, so guarantee them.
+  if (!strings.includes('name="background_notification_title"')) setString('background_notification_title', 'RIVL health sync');
+  if (!strings.includes('name="background_notification_description"')) setString('background_notification_description', 'RIVL is syncing your health data.');
   await writeFile(stringsPath, strings);
 }
 
