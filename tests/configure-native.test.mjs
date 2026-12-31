@@ -94,6 +94,48 @@ test('configure-native leaves exactly three health permissions outside <applicat
   assert.match(variables, /minSdkVersion = 26/);
 });
 
+test('configure-native dedupes duplicate string resources and stays idempotent', async () => {
+  const root = await fakeAndroidProject();
+  const stringsPath = path.join(root, 'android/app/src/main/res/values/strings.xml');
+  // Shapes left behind by the template, the health-fitness sync hook and
+  // earlier runs: empty placeholders (paired and self-closing), stale
+  // values, extra attributes, and duplicates of every managed string.
+  // Gradle mergeDebugResources fails if any of these is defined twice.
+  await writeFile(stringsPath, `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RIVL</string>
+    <string name="privacy_policy_url"></string>
+    <string name="rivl_privacy_policy_url">https://old.example/privacy</string>
+    <string name="background_notification_title"/>
+    <string name="privacy_policy_url">https://old.example/privacy</string>
+    <string translatable="false" name="privacy_policy_url" />
+    <string name="rivl_privacy_policy_url"></string>
+    <string name="background_notification_title">Existing title</string>
+    <string name="background_notification_description"></string>
+    <string name="background_notification_description">Existing description</string>
+    <string name="title_activity_main">RIVL</string>
+</resources>
+`);
+  await configure(root);
+  await configure(root); // idempotent: a second run must not duplicate anything
+
+  const strings = await readFile(stringsPath, 'utf8');
+  const count = (name) => [...strings.matchAll(new RegExp(`<string\\b[^>]*\\bname\\s*=\\s*"${name}"`, 'g'))].length;
+  for (const name of ['rivl_privacy_policy_url', 'privacy_policy_url', 'background_notification_title', 'background_notification_description']) {
+    assert.equal(count(name), 1, `${name} must appear exactly once`);
+  }
+  assert.ok(strings.includes(`<string name="privacy_policy_url">${PRIVACY_URL}</string>`));
+  assert.ok(strings.includes(`<string name="rivl_privacy_policy_url">${PRIVACY_URL}</string>`));
+  assert.ok(!strings.includes('old.example'), 'stale duplicate values are gone');
+  // Existing non-empty notification copy is preserved, not overwritten.
+  assert.ok(strings.includes('<string name="background_notification_title">Existing title</string>'));
+  assert.ok(strings.includes('<string name="background_notification_description">Existing description</string>'));
+  // Unrelated strings are untouched.
+  assert.equal(count('app_name'), 1);
+  assert.ok(strings.includes('<string name="app_name">RIVL</string>'));
+  assert.ok(strings.includes('<string name="title_activity_main">RIVL</string>'));
+});
+
 test('configure-native rejects a non-HTTPS privacy URL instead of failing on device', async () => {
   const root = await fakeAndroidProject();
   await assert.rejects(
