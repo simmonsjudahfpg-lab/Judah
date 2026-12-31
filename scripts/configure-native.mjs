@@ -133,11 +133,32 @@ async function configureAndroid() {
   let strings = '';
   try { strings = await readFile(stringsPath, 'utf8'); } catch { strings = '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n'; }
   const escapeXml = (value) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const unescapeXml = (value) => value
+    .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'").replaceAll('&amp;', '&');
+  // Matches every existing entry for a name, in any shape the Capacitor
+  // template, the health-fitness sync hook, or an earlier run of this
+  // script may have left behind: paired tags, self-closing empty
+  // placeholders (<string name="x"/> — which a paired-tag-only pattern
+  // misses, causing a duplicate to be appended), extra attributes, and
+  // duplicates. Gradle's mergeDebugResources fails the build if a string
+  // resource is defined more than once, so remove them all and insert
+  // exactly one. This also makes repeated runs idempotent.
+  const stringPattern = (name) => new RegExp(
+    `[ \\t]*<string\\b[^>]*\\bname\\s*=\\s*(["'])${name}\\1[^>]*?(?:/>|>([\\s\\S]*?)</string>)[ \\t]*\\r?\\n?`, 'g');
   const setString = (name, value) => {
+    if (!strings.includes('</resources>')) throw new Error('strings.xml has no </resources> element to place string resources in.');
+    strings = strings.replace(stringPattern(name), '');
     const item = `<string name="${name}">${escapeXml(value)}</string>`;
-    const pattern = new RegExp(`<string name="${name}">[\\s\\S]*?</string>`);
-    if (pattern.test(strings)) strings = strings.replace(pattern, item);
-    else strings = strings.replace('</resources>', `    ${item}\n</resources>`);
+    strings = strings.replace('</resources>', `    ${item}\n</resources>`);
+  };
+  // Like setString, but keeps an existing non-empty value (first one wins)
+  // and only falls back to the default when every entry is missing/empty.
+  const ensureString = (name, fallback) => {
+    const existing = [...strings.matchAll(stringPattern(name))]
+      .map(match => unescapeXml((match[2] || '').trim()))
+      .find(value => value !== '');
+    setString(name, existing ?? fallback);
   };
   // rivl_privacy_policy_url: opened by MainActivity for the Health Connect
   // rationale / permission-usage intents.
@@ -152,8 +173,8 @@ async function configureAndroid() {
   // Read unconditionally when the health-fitness plugin loads; a missing
   // value crashes the app on launch. The sync hook creates these too, but
   // configure-native also runs after the final sync, so guarantee them.
-  if (!strings.includes('name="background_notification_title"')) setString('background_notification_title', 'RIVL health sync');
-  if (!strings.includes('name="background_notification_description"')) setString('background_notification_description', 'RIVL is syncing your health data.');
+  ensureString('background_notification_title', 'RIVL health sync');
+  ensureString('background_notification_description', 'RIVL is syncing your health data.');
   await writeFile(stringsPath, strings);
 }
 
