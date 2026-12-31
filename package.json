@@ -13,7 +13,7 @@
     "android:debug": "npm run sync && node scripts/run-gradle.mjs assembleDebug",
     "android:release": "npm run sync && node scripts/run-gradle.mjs bundleRelease",
     "ios:archive": "npm run sync && cd ios/App && xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos -archivePath build/RIVL.xcarchive archive",
-    "test": "python tests/smoke_test.py && node --test tests/native-health.test.mjs && node --check web/app.js && node --check web/native-health.js"
+    "test": "python tests/smoke_test.py && node --test tests/native-health.test.mjs tests/configure-native.test.mjs && node --check web/app.js && node --check web/native-health.js && node --check scripts/configure-native.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.0.0",

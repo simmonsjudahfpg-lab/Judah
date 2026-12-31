@@ -14,6 +14,10 @@ The current codebase contains a working Python/SQLite backend and responsive web
 - Public, friends/invite and private competitions.
 - Single-metric and configurable all-rounder scoring, invite-code joining and automatic leaderboards.
 - Personal statistics, training minutes, streaks, XP, badges and personal records.
+- Today and Plan views backed by personal tasks (`/api/tasks`): quick-add for today, a 14-day plan grouped by day (plus earlier open and undated tasks), priorities, notes, due dates and complete/reopen. Tasks are private to their owner; Today also summarises the day's real logged training and current XP/level.
+- Habits view backed by `/api/habits`: daily or specific-weekday habits, one check-in per day, last-7-days dots, encouraging streaks (a not-yet-done today never breaks one), archive/restore with history kept. Today shows a real habits done/total summary.
+- Focus view backed by `/api/focus/sessions`: 15/25/45/60-minute presets plus custom length, start/pause/resume/end-and-save, timestamp-based timer, and today/last-7-days totals from recorded sessions. It is a timer only — it does not block other apps.
+- Coach view backed by `/api/coach/*`: **disabled by default**. With no AI provider configured on the server it says so honestly, disables input and never fakes a reply or stores a message. See "AI Coach" below.
 - Imported activity provenance, provider IDs, duplicate protection and updates to changed daily totals.
 - Responsive PWA and Capacitor wrapper for Android and iOS.
 
@@ -81,7 +85,7 @@ Select the signing team and device in Xcode, then build and run. A signed iPhone
 
 ## Health data status
 
-- Android: Health Connect permissions are configured for read-only steps and distance. A small native bridge reads exercise sessions and associated distance records. Daily steps are imported as dated activity totals.
+- Android: Health Connect permissions are read-only steps, distance and exercise sessions (`READ_STEPS`, `READ_DISTANCE`, `READ_EXERCISE` — nothing else). RIVL's Kotlin bridge checks Health Connect availability, requests those three permissions in one Health Connect screen, and reads exercise sessions with their associated distance; `@capacitor/health-fitness` reads daily step totals (its workout query is iOS-only). The profile shows not-available / denied / ready / syncing / last-synced / error states with retry. This flow has not yet been verified on a physical device.
 - iPhone: the Capacitor Health Fitness plugin reads Apple Health workouts and daily step totals after the user grants access.
 - When connected, RIVL attempts a sync when the app opens or resumes, and also offers a manual **Sync now** action.
 - Repeated imports are deduplicated. If a provider revises a daily total, RIVL updates the existing activity and recalculates its challenge score instead of adding another copy.
@@ -126,19 +130,65 @@ This backend is an early release candidate, not yet hardened for a large public 
 
 The `.github/workflows/mobile-build.yml` workflow can build an Android debug APK and an unsigned iOS Simulator app after the project is pushed to GitHub. It runs on pushes to `main` or manually from the GitHub Actions tab. The iOS Simulator artifact is for simulator testing only; installing on a physical iPhone requires Apple signing/provisioning and a signed distribution build. Configure the GitHub repository variables `RIVL_API_URL` and `RIVL_PRIVACY_URL` after the backend and privacy policy are publicly deployed over HTTPS. Without `RIVL_API_URL`, the native shell can compile but cannot sign in to a hosted RIVL account.
 
+## AI Coach (disabled by default)
+
+No AI provider is enabled, no API key exists in this codebase, and the coach
+makes no external calls until an operator deliberately switches it on. The
+provider choice — including whether it costs anything — is the operator's
+decision to make first; do not enable a paid provider without explicit
+approval.
+
+Endpoints (all require the bearer token and are scoped to the signed-in user):
+
+- `GET /api/coach/status` → `{configured, model}` (`model` is `null` when off; no key information is ever returned).
+- `GET /api/coach/history` → the user's own last 50 coach messages.
+- `DELETE /api/coach/history` → clears the user's own coach history.
+- `POST /api/coach/message` with `{content, date?}` → when unconfigured, an honest `503 {error, configured: false}` and **nothing is stored** (neither the user's message nor any invented reply). When configured, the user and assistant messages are stored only after a successful provider reply; a provider failure returns `502` and stores nothing.
+
+To enable it later, set **all three** variables in the server host's
+secret/env settings only (for example Render's environment settings) — never
+in git, the frontend, or chat:
+
+- `RIVL_AI_API_KEY` — the provider key (server-only; never logged or returned).
+- `RIVL_AI_MODEL` — the model name to request.
+- `RIVL_AI_BASE_URL` — base URL of an OpenAI-compatible chat-completions API (the server appends `/chat/completions` unless the URL already ends with it), so the provider choice stays open.
+
+If any of the three is missing or the base URL is not a valid http(s) URL,
+the coach stays off. Guards: messages are capped at 2,000 characters, each
+user can send at most 50 coach messages per UTC day, provider calls time out
+after 30 seconds, and replies are capped before storage.
+
+Privacy: when (and only when) a configured coach message is sent, the server
+shares with the provider a summary of that user's own data — last-7-days
+activity session/minute totals by sport, active habit titles with
+streak/today status, up to 10 open task titles with due dates/priorities,
+focus totals, the recent coach conversation (last 20 messages) and the new
+message. Email addresses, usernames, friends and other users' data are never
+sent. The coach's system prompt requires direct, constructive coaching
+focused on health, performance and consistency: no shaming, no encouraging
+overtraining or training through injury/illness, no appearance judgement, no
+calorie-restriction or weight-loss coaching, rest suggested when appropriate,
+and a plain "not a medical professional" boundary for medical questions.
+
+The real provider call is deliberately untested (no provider, key or spend
+has been approved). The smoke test strips `RIVL_AI_*` from its environment,
+verifies the unconfigured behaviour end-to-end, and unit-tests configuration
+gating, request-payload building and the no-email context offline without
+any network call.
+
 ## Tests
 
 ```bash
 python -m py_compile server.py
 python tests/smoke_test.py
 node --check web/app.js
-node --test tests/native-health.test.mjs
+node --test tests/native-health.test.mjs tests/configure-native.test.mjs
 node --check web/native-health.js
 node --check scripts/configure-native.mjs
 node --check scripts/setup-native.mjs
 ```
 
-The smoke test covers authentication, friends, activities, challenge scoring, health-import deduplication and updates, leaderboards, feed, uploads, direct messages, squads, XP, personal records and badges.
+The smoke test covers authentication, friends, activities, challenge scoring, health-import deduplication and updates, leaderboards, feed, uploads, direct messages, squads, tasks, habits, focus sessions, the unconfigured AI coach (status, honest 503, nothing stored, validation, isolation, plus offline payload/context unit checks), XP, personal records and badges.
 
 ## Verified build limitations
 
