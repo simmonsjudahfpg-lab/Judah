@@ -1,0 +1,27 @@
+name: Turso remote test
+
+on:
+  push:
+    branches: [rivl-2027-upgrade]
+    paths:
+      - scripts/turso_remote_test.py
+      - .github/workflows/turso-remote-test.yml
+
+permissions:
+  contents: read
+
+jobs:
+  turso-remote-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install libsql client
+        run: pip install libsql==0.1.11
+      - name: Run remote Turso test
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: python scripts/turso_remote_test.py
