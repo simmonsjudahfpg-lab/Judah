@@ -1,28 +1,35 @@
 #!/usr/bin/env python3
-"""RIVL: self-hosted fitness competition app backend (stdlib only)."""
+"""RIVL: self-hosted fitness competition app backend.
+
+Persistence: Turso (libSQL) when TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are
+both set; otherwise a local SQLite file for development/tests. On Render the
+Turso variables are mandatory -- the server refuses to start rather than
+silently writing to ephemeral local storage.
+"""
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, unquote
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
-import os, json, sqlite3, secrets, hashlib, base64, mimetypes, re, math, uuid, shutil
+import os, json, sqlite3, secrets, hashlib, base64, mimetypes, re, math, uuid
 from contextlib import contextmanager
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / 'web'
 DATA_DIR = Path(os.environ.get('RIVL_DATA_DIR', str(ROOT / 'data')))
-UPLOAD_DIR = Path(os.environ.get('RIVL_UPLOAD_DIR', str(DATA_DIR / 'uploads')))
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-# Preserve uploaded images from older local builds when moving storage into the persistent data directory.
-LEGACY_UPLOAD_DIR = WEB / 'uploads'
-if LEGACY_UPLOAD_DIR.is_dir():
-    for legacy_file in LEGACY_UPLOAD_DIR.iterdir():
-        if legacy_file.is_file() and not (UPLOAD_DIR / legacy_file.name).exists():
-            shutil.copy2(legacy_file, UPLOAD_DIR / legacy_file.name)
 DB_PATH = DATA_DIR / 'rivl.sqlite3'
 PORT = int(os.environ.get('PORT', '8765'))
 MAX_BODY = 8 * 1024 * 1024
-MAX_UPLOAD = 5 * 1024 * 1024
+MAX_UPLOAD = 2 * 1024 * 1024
+
+TURSO_DATABASE_URL = os.environ.get('TURSO_DATABASE_URL', '').strip()
+TURSO_AUTH_TOKEN = os.environ.get('TURSO_AUTH_TOKEN', '').strip()
+USE_TURSO = bool(TURSO_DATABASE_URL and TURSO_AUTH_TOKEN)
+if bool(TURSO_DATABASE_URL) != bool(TURSO_AUTH_TOKEN):
+    raise RuntimeError('TURSO_DATABASE_URL and TURSO_AUTH_TOKEN must both be set (only one is set); refusing to start.')
+if not USE_TURSO and os.environ.get('RENDER'):
+    raise RuntimeError('TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are required on Render; refusing to fall back to a local database file.')
+if not USE_TURSO:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
@@ -33,17 +40,89 @@ def parse_dt(s):
         return d
     except Exception: return None
 
+class DictRow(dict):
+    """Row supporting r['name'] and dict(r), like sqlite3.Row."""
+    pass
+
+class _Cursor:
+    """Wraps a sqlite3/libsql cursor, converting tuple rows to DictRow.
+
+    libsql has no Row factory; column names come from cursor.description.
+    lastrowid/rowcount pass through unchanged.
+    """
+    def __init__(self, cursor):
+        self._cursor = cursor
+    @property
+    def description(self): return self._cursor.description
+    @property
+    def lastrowid(self): return self._cursor.lastrowid
+    @property
+    def rowcount(self): return self._cursor.rowcount
+    def _convert(self, row):
+        if row is None: return None
+        names = [d[0] for d in (self._cursor.description or ())]
+        return DictRow(zip(names, row))
+    def fetchone(self): return self._convert(self._cursor.fetchone())
+    def fetchall(self): return [self._convert(r) for r in (self._cursor.fetchall() or [])]
+    def fetchmany(self, size=None):
+        rows = self._cursor.fetchmany() if size is None else self._cursor.fetchmany(size)
+        return [self._convert(r) for r in (rows or [])]
+    def __iter__(self): return iter(self.fetchall())
+
+class _Connection:
+    """Minimal connection wrapper shared by sqlite3 and libsql."""
+    def __init__(self, conn):
+        self._conn = conn
+    def execute(self, sql, params=()):
+        return _Cursor(self._conn.execute(sql, params))
+    def executescript(self, script):
+        # Split and run statement-by-statement so this also works over the
+        # remote libsql connection, not only on a local file.
+        statement = ''
+        for line in script.splitlines(True):
+            statement += line
+            if sqlite3.complete_statement(statement):
+                if statement.strip().strip(';').strip():
+                    self._conn.execute(statement)
+                statement = ''
+        if statement.strip():
+            self._conn.execute(statement)
+    def commit(self): self._conn.commit()
+    def rollback(self): self._conn.rollback()
+    def close(self): self._conn.close()
+
+def is_unique_error(e):
+    """True for unique-constraint failures from sqlite3 or libsql.
+
+    sqlite3 raises IntegrityError; libsql raises ValueError with a
+    'UNIQUE constraint failed: ...' message. Other ValueErrors are not
+    masked by this check.
+    """
+    if isinstance(e, sqlite3.IntegrityError): return True
+    return isinstance(e, ValueError) and 'UNIQUE constraint failed' in str(e)
+
 @contextmanager
 def db():
-    c = sqlite3.connect(DB_PATH, timeout=20)
-    c.row_factory = sqlite3.Row
+    if USE_TURSO:
+        try:
+            import libsql
+        except ImportError as e:
+            raise RuntimeError('TURSO_DATABASE_URL/TURSO_AUTH_TOKEN are set but the libsql package is not installed (see requirements.txt).') from e
+        raw = libsql.connect(TURSO_DATABASE_URL, auth_token=TURSO_AUTH_TOKEN)
+    else:
+        raw = sqlite3.connect(DB_PATH, timeout=20)
+    c = _Connection(raw)
     try:
-        c.execute('PRAGMA foreign_keys=ON')
-        c.execute('PRAGMA journal_mode=WAL')
+        try: c.execute('PRAGMA foreign_keys=ON')
+        except Exception:
+            if not USE_TURSO: raise
+        if not USE_TURSO:
+            c.execute('PRAGMA journal_mode=WAL')
         yield c
         c.commit()
     except Exception:
-        c.rollback()
+        try: c.rollback()
+        except Exception: pass
         raise
     finally:
         c.close()
@@ -141,6 +220,10 @@ def init_db():
           id INTEGER PRIMARY KEY, reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
           target_type TEXT NOT NULL, target_id INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS uploads(
+          name TEXT PRIMARY KEY, content_type TEXT NOT NULL, data BLOB NOT NULL,
+          created_at TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_activity_user_date ON activities(user_id,created_at);
         CREATE INDEX IF NOT EXISTS idx_posts_date ON posts(created_at);
         CREATE INDEX IF NOT EXISTS idx_dm_pair_date ON direct_messages(sender_id,receiver_id,created_at);
@@ -170,7 +253,7 @@ def init_db():
               DROP TABLE challenge_entries_old;
               CREATE INDEX IF NOT EXISTS idx_entries_challenge ON challenge_entries(challenge_id,user_id);
             ''')
-    if os.environ.get('RIVL_DEMO', '1') == '1': seed_demo()
+    if os.environ.get('RIVL_DEMO', '0') == '1': seed_demo()
 
 def hash_password(password, salt=None):
     salt = salt or secrets.token_bytes(16)
@@ -246,7 +329,7 @@ class Handler(BaseHTTPRequestHandler):
         active=getattr(self,'_active_conn',None)
         if active is not None:
             try: active.commit()
-            except sqlite3.Error: pass
+            except Exception: pass
         raw=json.dumps(obj,ensure_ascii=False).encode()
         self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8')
         self.send_header('Access-Control-Allow-Origin', os.environ.get('RIVL_CORS_ORIGIN','*'))
@@ -295,7 +378,9 @@ class Handler(BaseHTTPRequestHandler):
                     if len(username)<3 or not name or len(password)<8: self.send_json({'error':'Use a username of at least 3 characters, a display name and a password of 8+ characters.'},400); return
                     try:
                         cur=c.execute('INSERT INTO users(email,username,display_name,password_hash,created_at) VALUES(?,?,?,?,?)',(email,username,name,hash_password(password),now()))
-                    except sqlite3.IntegrityError: self.send_json({'error':'That email or username is already in use.'},409); return
+                    except (sqlite3.IntegrityError, ValueError) as e:
+                        if not is_unique_error(e): raise
+                        self.send_json({'error':'That email or username is already in use.'},409); return
                     uid=cur.lastrowid; token=secrets.token_urlsafe(36); c.execute('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),uid,(datetime.now(timezone.utc)+timedelta(days=30)).isoformat()))
                     self.send_json({'token':token,'user':safe_user(c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone())},201); return
                 if path=='/api/login' and method=='POST':
@@ -316,7 +401,7 @@ class Handler(BaseHTTPRequestHandler):
                     c.execute('UPDATE users SET display_name=?,bio=?,avatar_url=? WHERE id=?',(name,bio,avatar,uid))
                     self.send_json({'user':safe_user(c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone())}); return
                 if path=='/api/upload' and method=='POST':
-                    url=self.save_upload(data); self.send_json({'url':url},201); return
+                    url=self.save_upload(c,data); self.send_json({'url':url},201); return
                 if path=='/api/users/search' and method=='GET':
                     q=str(qs.get('q',[''])[0]).strip().lower()[:40]
                     if len(q)<2: self.send_json({'users':[]}); return
@@ -581,12 +666,14 @@ class Handler(BaseHTTPRequestHandler):
                     if other==uid: self.send_json({'error':'Invalid user.'},400); return
                     c.execute('INSERT OR IGNORE INTO blocks(blocker_id,blocked_id,created_at) VALUES(?,?,?)',(uid,other,now())); lo,hi=sorted((uid,other)); c.execute('DELETE FROM friends WHERE user_a=? AND user_b=?',(lo,hi)); c.execute('DELETE FROM friend_requests WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?)',(uid,other,other,uid)); self.send_json({'ok':True}); return
                 self.send_json({'error':'Not found.'},404)
-        except ValueError as e: self.send_json({'error':str(e)},400)
         except sqlite3.IntegrityError as e: self.send_json({'error':'That action could not be saved.'},409)
+        except ValueError as e:
+            if is_unique_error(e): self.send_json({'error':'That action could not be saved.'},409)
+            else: self.send_json({'error':str(e)},400)
         except Exception as e:
             print('RIVL error:',repr(e)); self.send_json({'error':'Something went wrong. Please try again.'},500)
 
-    def save_upload(self,data):
+    def save_upload(self,c,data):
         raw=str(data.get('data_url',''))
         if not raw.startswith('data:image/'): raise ValueError('Only image uploads are supported.')
         try:
@@ -594,28 +681,25 @@ class Handler(BaseHTTPRequestHandler):
             if mime not in ('image/jpeg','image/png','image/webp'): raise ValueError('Use a JPG, PNG or WebP image.')
             blob=base64.b64decode(b64,validate=True)
         except Exception: raise ValueError('That image could not be read.')
-        if len(blob)>MAX_UPLOAD: raise ValueError('Images must be 5 MB or smaller.')
+        if len(blob)>MAX_UPLOAD: raise ValueError('Images must be 2 MB or smaller.')
         sig={'image/jpeg':blob.startswith(b'\xff\xd8\xff'),'image/png':blob.startswith(b'\x89PNG\r\n\x1a\n'),'image/webp':blob.startswith(b'RIFF') and blob[8:12]==b'WEBP'}
         if not sig.get(mime): raise ValueError('The image file type does not match its contents.')
         ext={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'}[mime]
-        name=secrets.token_hex(16)+'.'+ext; (UPLOAD_DIR/name).write_bytes(blob)
+        name=secrets.token_hex(16)+'.'+ext
+        c.execute('INSERT INTO uploads(name,content_type,data,created_at) VALUES(?,?,?,?)',(name,mime,blob,now()))
         return '/uploads/'+name
     def serve_upload(self,path):
         name=Path(path).name
-        if not re.match(r'^[a-f0-9]{32}\.(jpg|png|webp)$',name): self.send_error(404); return
-        file=UPLOAD_DIR/name
-        if not file.exists(): self.send_error(404); return
-        raw=file.read_bytes(); self.send_response(200); self.send_header('Content-Type',mimetypes.guess_type(name)[0] or 'application/octet-stream'); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','public,max-age=31536000,immutable'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(raw)
+        if not re.fullmatch(r'[a-f0-9]{32}\.(jpg|png|webp)',name): self.send_error(404); return
+        with db() as c:
+            row=c.execute('SELECT content_type,data FROM uploads WHERE name=?',(name,)).fetchone()
+        if not row: self.send_error(404); return
+        raw=bytes(row['data']); self.send_response(200); self.send_header('Content-Type',row['content_type']); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','public,max-age=31536000,immutable'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(raw)
     def serve_static(self,path):
         if path=='/': path='/index.html'
         if path=='/privacy': path='/privacy.html'
-        if path.startswith('/uploads/'):
-            name=Path(unquote(path[len('/uploads/'):])).name
-            file=(UPLOAD_DIR/name).resolve()
-            if file.parent != UPLOAD_DIR.resolve() or not file.is_file(): self.send_error(404); return
-        else:
-            file=(WEB/path.lstrip('/')).resolve()
-            if not str(file).startswith(str(WEB.resolve())) or not file.is_file(): self.send_error(404); return
+        file=(WEB/path.lstrip('/')).resolve()
+        if not str(file).startswith(str(WEB.resolve())) or not file.is_file(): self.send_error(404); return
         raw=file.read_bytes(); ctype=mimetypes.guess_type(str(file))[0] or 'application/octet-stream'
         if file.suffix=='.webmanifest': ctype='application/manifest+json'
         self.send_response(200); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(raw))); self.send_header('X-Content-Type-Options','nosniff')
@@ -625,7 +709,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     init_db()
     srv=ThreadingHTTPServer(('0.0.0.0',PORT),Handler)
-    print(f'RIVL running on http://0.0.0.0:{PORT} (database: {DB_PATH})')
+    print(f"RIVL running on http://0.0.0.0:{PORT} (database: {'Turso remote' if USE_TURSO else DB_PATH})")
     try: srv.serve_forever()
     except KeyboardInterrupt: pass
     finally: srv.server_close()

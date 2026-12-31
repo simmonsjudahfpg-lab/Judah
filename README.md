@@ -92,16 +92,33 @@ Health Connect requires a real, publicly reachable HTTPS privacy-policy URL. `we
 
 ## Backend deployment and persistent data
 
-The backend stores its SQLite database in `RIVL_DATA_DIR` and image uploads in `RIVL_DATA_DIR/uploads`. Both must be on persistent storage in production. `render.yaml` describes a Docker web service with a persistent disk. It uses a paid Render Starter service plan; review the current Render pricing and resource configuration before applying it.
+In production the backend stores everything in Turso (libSQL), including
+uploaded photos as database blobs served from the same `/uploads/<name>`
+URLs (2 MB cap; the app resizes photos before upload). For local
+development/tests only, with no Turso variables set, it falls back to a
+SQLite file in `RIVL_DATA_DIR`.
+
+The server fails loudly at startup rather than guessing: if only one of
+`TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` is set it refuses to start, and on
+Render (where the `RENDER` variable is present) it refuses to start without
+both, so production data can never silently land on ephemeral local storage.
 
 Production environment:
 
-- `RIVL_DEMO=0`
-- `RIVL_DATA_DIR=/var/data`
+- `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (host secret/env settings only, never in git)
+- `RIVL_DEMO=0` (also the code default)
 - `RIVL_CORS_ORIGIN=*` for the initial native app setup, or replace it with the exact trusted web origin when one is used.
 - Serve the API over HTTPS.
 - Set `RIVL_API_URL` in the native build environment to the public API origin, without `/api` at the end.
 - Set `RIVL_PRIVACY_URL` to the public HTTPS `/privacy` page.
+
+### Backups
+
+`python scripts/backup_turso.py <path>` (with the Turso variables in the
+environment) dumps the database to a local SQLite file. The dump contains
+user emails and password hashes, so backups must go to **private storage
+only** — never this public repo, GitHub Actions artifacts, or releases. No
+scheduled backup is configured yet.
 
 This backend is an early release candidate, not yet hardened for a large public service. Add monitoring, rate limiting, backups, account recovery/deletion workflows and a moderation process before a broad public launch.
 
