@@ -1,25 +1,31 @@
-# RIVL: build an Android APK in the cloud
+# RIVL: source layout and APK build
 
-This bundle contains the full RIVL Capacitor project and a GitHub Actions workflow. The workflow builds an installable **debug APK** in GitHub's hosted Android build environment. No terminal or Android Studio is needed on your phone.
+Stage 1 of the 2027 upgrade (branch `rivl-2027-upgrade`): the full RIVL
+Capacitor project source is committed directly in this repository root
+(`server.py`, `web/`, `native/`, `scripts/`, `tests/`, `package.json`, …).
+`RIVL-mobile-project.zip` is kept only as the original bundle until the new
+build is verified; the workflow no longer extracts it, and the former
+build-time `sed`/CSS/JS patches live in the real source files.
 
-## Add the two files to the GitHub repository
-
-1. Open the `Judah` repository: https://github.com/simmonsjudahfpg-lab/Judah
-2. Use **Add file → Upload files** and upload `RIVL-mobile-project.zip` to the repository root. Commit the upload.
-3. Use **Add file → Create new file**. Set the filename to `.github/workflows/build-rivl-apk.yml`.
-4. Open the supplied `build-rivl-apk.yml`, copy its full contents into the GitHub editor and commit it.
-
-Keep the ZIP at the repository root with this exact filename: `RIVL-mobile-project.zip`.
+The old `.github/workflows/mobile-build.yml` from inside the ZIP is not
+committed: `.github/workflows/build-rivl-apk.yml` supersedes it (it also
+restores the stable debug signing key). The binary PNG icons
+(`web/icon-192.png`, `web/icon-512.png`, `web/public/icon-192.png`,
+`web/public/icon-512.png`) still exist only inside the ZIP — they could not
+be included in the text snapshot push and need one binary-capable upload.
 
 ## Run the APK build
 
 1. Open the repository's **Actions** tab.
 2. Choose **Build RIVL Android APK**.
-3. Select **Run workflow**.
-4. When it finishes successfully, open that run and download the `rivl-android-debug-apk` artifact. Extract it to get `app-debug.apk`.
+3. Select **Run workflow** (choose the branch to build).
+4. When it finishes successfully, open that run and download the
+   `rivl-android-debug-apk` artifact. Extract it to get `app-debug.apk`.
 
-## Important app connection note
+The workflow points the app at `https://rivl-api.onrender.com` with the
+privacy page at `https://rivl-api.onrender.com/privacy.html`.
 
-The APK can be compiled without a hosted backend, but sign-in, accounts, friends, competitions, messages and uploads need the RIVL Python API deployed over HTTPS. Before expecting those features to work, add repository variable `RIVL_API_URL` with the API's HTTPS origin (no trailing `/api`). Health Connect additionally needs `RIVL_PRIVACY_URL` set to the public HTTPS privacy-policy page. These URLs are not invented or prefilled in this bundle.
-
-The APK is a debug build for direct testing, not a Play Store release. Android may show its normal warning when installing an APK downloaded outside the Play Store. The native Health Connect integration still needs testing on the actual phone after installation.
+The APK is a debug build for direct testing, not a Play Store release.
+Android may show its normal warning when installing an APK downloaded
+outside the Play Store. The native Health Connect integration still needs
+testing on the actual phone after installation (Stage 3).
