@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 globalThis.window = {};
 const {
   sportFrom, workoutItems, pointsFromQuery, stepActivities, dedupeActivities,
-  healthPermissionRequest, classifyHealthError
+  healthPermissionRequest, classifyHealthError, withTimeout, pollGrantedPermissions
 } = await import('../web/native-health.js');
 
 test('Apple Health workout numeric types map to the intended RIVL sports', () => {
@@ -109,4 +109,46 @@ test('health errors classify into UI states without losing the original detail',
 
   assert.equal(classifyHealthError(new Error('network exploded')).kind, 'error');
   assert.equal(classifyHealthError(new Error('network exploded')).message, 'network exploded');
+});
+
+/* Regression: on a Galaxy A55 the Health Connect permission callback was
+ * lost after the user granted access, leaving the UI stuck on "Waiting for
+ * the health permission screen" forever. Native calls are now time-boxed
+ * and the permission flow polls granted status as a fallback. */
+test('withTimeout rejects a native promise that never settles', async () => {
+  await assert.rejects(
+    withTimeout(new Promise(() => {}), 20, 'Health Connect permission screen'),
+    (error) => error.kind === 'timeout' && error.code === 'HC_TIMEOUT'
+  );
+  assert.equal(await withTimeout(Promise.resolve('ok'), 1000), 'ok');
+  await assert.rejects(
+    withTimeout(Promise.reject(new Error('boom')), 1000),
+    /boom/
+  );
+});
+
+test('pollGrantedPermissions completes when the grant appears despite a lost callback', async () => {
+  let calls = 0;
+  const granted = await pollGrantedPermissions(async () => {
+    calls++;
+    return { granted: calls < 3
+      ? { steps: false, distance: false, exercise: false }
+      : { steps: true, distance: true, exercise: true } };
+  }, { attempts: 5, intervalMs: 1, sleepFn: async () => {} });
+  assert.deepEqual(granted, { steps: true, distance: true, exercise: true });
+  assert.equal(calls, 3);
+});
+
+test('pollGrantedPermissions gives up cleanly and survives status errors', async () => {
+  const granted = await pollGrantedPermissions(async () => { throw new Error('not ready'); },
+    { attempts: 3, intervalMs: 1, sleepFn: async () => {} });
+  assert.equal(granted, null);
+});
+
+test('timeout errors classify into a retryable UI state', () => {
+  const timeout = Object.assign(new Error('did not respond'), { kind: 'timeout', code: 'HC_TIMEOUT' });
+  const classified = classifyHealthError(timeout);
+  assert.equal(classified.kind, 'timeout');
+  assert.match(classified.message, /did not respond in time/);
+  assert.match(classified.message, /Try again/);
 });
