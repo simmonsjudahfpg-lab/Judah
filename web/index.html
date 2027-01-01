@@ -45,12 +45,12 @@
       <div class="brand">R<span>I</span>VL<span class="mark-dot">.</span></div>
       <div class="side-label">WORKSPACE</div>
       <nav class="side-nav" id="sideNav">
-        <button data-page="today" class="nav-item"><i data-i="calendar"></i><span>Today</span></button>
+        <button data-page="today" class="nav-item active"><i data-i="calendar"></i><span>Today</span></button>
         <button data-page="plan" class="nav-item"><i data-i="list"></i><span>Plan</span></button>
         <button data-page="habits" class="nav-item"><i data-i="repeat"></i><span>Habits</span></button>
         <button data-page="focus" class="nav-item"><i data-i="timer"></i><span>Focus</span></button>
         <button data-page="coach" class="nav-item"><i data-i="spark"></i><span>Coach</span></button>
-        <button data-page="home" class="nav-item active"><i data-i="grid"></i><span>Overview</span></button>
+        <button data-page="home" class="nav-item"><i data-i="grid"></i><span>Overview</span></button>
         <button data-page="compete" class="nav-item"><i data-i="trophy"></i><span>Competitions</span><b id="challengeCount" class="nav-count">0</b></button>
         <button data-page="activity" class="nav-item"><i data-i="activity"></i><span>Activity</span></button>
         <button data-page="social" class="nav-item"><i data-i="users"></i><span>Community</span></button>
@@ -70,22 +70,17 @@
     <main class="main-shell">
       <header class="topbar">
         <div class="mobile-brand">R<span>I</span>VL<span class="mark-dot">.</span></div>
-        <div class="breadcrumbs"><span>WORKSPACE</span><b>/</b><strong id="pageHeading">Overview</strong></div>
+        <div class="breadcrumbs"><span>WORKSPACE</span><b>/</b><strong id="pageHeading">Today</strong></div>
         <div class="top-actions"><button class="icon-btn" id="quickLog" title="Log activity"><i data-i="plus"></i><span>Log activity</span></button><button class="icon-btn notification-btn" id="notificationsBtn" title="Notifications"><i data-i="bell"></i><em id="notificationDot" class="notification-dot hidden"></em></button><button class="top-avatar" id="topAvatar">R</button></div>
       </header>
       <section id="pageContent" class="page-content" aria-live="polite"></section>
     </main>
-    <nav class="mobile-nav" id="mobileNav">
-      <button data-page="today"><i data-i="calendar"></i><span>Today</span></button>
-      <button data-page="plan"><i data-i="list"></i><span>Plan</span></button>
-      <button data-page="habits"><i data-i="repeat"></i><span>Habits</span></button>
-      <button data-page="focus"><i data-i="timer"></i><span>Focus</span></button>
-      <button data-page="coach"><i data-i="spark"></i><span>Coach</span></button>
-      <button data-page="home" class="active"><i data-i="grid"></i><span>Home</span></button>
-      <button data-page="compete"><i data-i="trophy"></i><span>Compete</span></button>
-      <button data-page="activity"><i data-i="plus-circle"></i><span>Log</span></button>
-      <button data-page="social"><i data-i="users"></i><span>Social</span></button>
-      <button data-page="stats"><i data-i="chart"></i><span>Stats</span></button>
+    <nav class="mobile-nav" id="mobileNav" aria-label="Primary">
+      <button data-page="today" class="active" aria-label="Today"><i data-i="calendar"></i><span>Today</span></button>
+      <button data-page="plan" aria-label="Plan"><i data-i="list"></i><span>Plan</span></button>
+      <button data-page="activity" aria-label="Train"><i data-i="dumbbell"></i><span>Train</span></button>
+      <button data-page="coach" aria-label="Coach"><i data-i="spark"></i><span>Coach</span></button>
+      <button data-page="more" aria-label="More"><i data-i="more"></i><span>More</span></button>
     </nav>
   </div>
 

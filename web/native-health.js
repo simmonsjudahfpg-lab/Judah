@@ -172,6 +172,43 @@ export function healthPermissionRequest(platform) {
   };
 }
 
+/* Native promises must never hang the UI forever. A Health Connect
+ * permission result can be lost if Android recreates the activity while
+ * the permission screen is open (the in-memory callback in MainActivity
+ * dies with the old instance), which left RIVL stuck on "Waiting for the
+ * health permission screen" even though Health Connect showed RIVL as
+ * allowed. Every native call below is therefore time-boxed, and the
+ * permission request additionally polls granted status so a lost callback
+ * still completes once the user has granted access. */
+export function withTimeout(promise, ms, label='Health Connect') {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error(`${label} did not respond in time. Check Health Connect, then try again.`);
+      error.kind = 'timeout';
+      error.code = 'HC_TIMEOUT';
+      reject(error);
+    }, ms);
+  });
+  return Promise.race([Promise.resolve(promise), timeout])
+    .finally(() => clearTimeout(timer));
+}
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+/* Poll granted status until every permission is granted. Returns the
+ * granted map, or null if the attempts run out. `statusFn`/`sleepFn` are
+ * injectable for tests. */
+export async function pollGrantedPermissions(statusFn, { attempts=45, intervalMs=2000, sleepFn=sleep }={}) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      const status = await statusFn();
+      const granted = status?.granted;
+      if (granted?.steps && granted?.distance && granted?.exercise) return granted;
+    } catch { /* Status is advisory while the permission screen is open. */ }
+    if (attempt < attempts - 1) await sleepFn(intervalMs);
+  }
+  return null;
+}
+
 /* Turn native/plugin failures into a small set of UI states. The original
  * plugin message is kept in `detail` so a device test can still see it. */
 export function classifyHealthError(error) {
@@ -179,7 +216,8 @@ export function classifyHealthError(error) {
   const code = String(error?.code || '');
   const lower = message.toLowerCase();
   let kind = 'error';
-  if (code === 'HC_UNAVAILABLE' || lower.includes('health connect is not available') ||
+  if (code === 'HC_TIMEOUT' || error?.kind === 'timeout') kind = 'timeout';
+  else if (code === 'HC_UNAVAILABLE' || lower.includes('health connect is not available') ||
       lower.includes('not available on this device') || lower.includes('requires the installed')) kind = 'unavailable';
   else if (code === 'HC_PERMISSION_DENIED' || lower.includes('permission') && (lower.includes('denied') || lower.includes('not granted') || lower.includes('does not have'))) kind = 'denied';
   else if (lower.includes('error requesting the variable permissions') || code.startsWith('OS-PLUG-HLFT')) kind = 'permission-request';
@@ -189,6 +227,7 @@ export function classifyHealthError(error) {
     denied: 'Health permission was not granted. You can allow steps, distance and workouts in Health Connect, then try again.',
     'permission-request': 'Health Connect could not open the permission request. Check Health Connect is installed and updated, then try again.',
     privacy: 'Health Connect needs RIVL to have a public HTTPS privacy-policy page before it can request access.',
+    timeout: 'Health Connect did not respond in time. If you already allowed access there, tap Try again — RIVL will pick it up.',
     error: message
   }[kind];
   const wrapped = new Error(friendly);
@@ -221,7 +260,7 @@ async function kotlinBridge() {
 async function androidStatus() {
   try {
     const bridge = await kotlinBridge();
-    const status = await bridge.getStatus();
+    const status = await withTimeout(bridge.getStatus(), 10000, 'Health Connect status check');
     return {
       platform: 'android',
       available: !!status?.available,
@@ -269,7 +308,27 @@ async function connect() {
       let result;
       try {
         const bridge = await kotlinBridge();
-        result = await bridge.requestPermissions();
+        // requestHealthPermissions (not requestPermissions, which is
+        // Capacitor's own permission-alias contract on the Plugin base
+        // class). Race the native callback against granted-status polling:
+        // if Android recreates the activity while the Health Connect
+        // screen is open, the callback is lost but the grant is real, and
+        // polling completes the flow instead of hanging forever.
+        const request = typeof bridge.requestHealthPermissions === 'function'
+          ? bridge.requestHealthPermissions()
+          : bridge.requestPermissions();
+        const settled = Promise.resolve(request).then(
+          value => ({ value }),
+          error => ({ error })
+        );
+        const polled = pollGrantedPermissions(() => androidStatus())
+          .then(granted => granted ? { value: { granted } } : null);
+        const outcome = await withTimeout(
+          Promise.race([settled, polled.then(r => r || settled)]),
+          95000, 'Health Connect permission screen'
+        );
+        if (outcome.error) throw outcome.error;
+        result = outcome.value;
       } catch (error) {
         if (!isBridgeMissing(error)) throw classifyHealthError(error);
         result = null;
@@ -292,12 +351,12 @@ async function connect() {
     // Older APK without the Kotlin bridge: plugin request, then the legacy
     // exercise-only launcher if it exists.
     try {
-      await HealthFitness.requestHealthPermissions(healthPermissionRequest(platform));
+      await withTimeout(HealthFitness.requestHealthPermissions(healthPermissionRequest(platform)), 95000, 'Health Connect permission screen');
     } catch (error) { throw classifyHealthError(error); }
     return { platform, granted: null, missing: [], partial: false, legacy: true };
   }
   try {
-    await HealthFitness.requestHealthPermissions(healthPermissionRequest(platform));
+    await withTimeout(HealthFitness.requestHealthPermissions(healthPermissionRequest(platform)), 95000, 'Apple Health permission screen');
   } catch (error) { throw classifyHealthError(error); }
   return { platform, granted: null, missing: [], partial: false };
 }
@@ -307,16 +366,16 @@ async function readRecent() {
   const platform = Capacitor.getPlatform();
   const start = new Date(Date.now() - 30 * DAY);
   const end = new Date(Date.now() + DAY);
-  const querySteps = () => HealthFitness.getData({ parameters: JSON.stringify({
+  const querySteps = () => withTimeout(HealthFitness.getData({ parameters: JSON.stringify({
     Variable: 'STEPS', StartDate: iso(start), EndDate: iso(end), TimeUnit: 'DAY',
     OperationType: 'SUM', TimeUnitLength: 1, AdvancedQueryReturnType: 'ALL_DATA', AdvancedQueryResultType: 'RAW_DATA'
-  }) });
+  }) }), 30000, 'Health steps read');
 
   if (platform === 'ios') {
     const warnings = [];
     let activities = [];
     try {
-      const result = await HealthFitness.getWorkoutData({ parameters: JSON.stringify({ WorkoutTypeVariables: [], StartDate: iso(start), EndDate: iso(end) }) });
+      const result = await withTimeout(HealthFitness.getWorkoutData({ parameters: JSON.stringify({ WorkoutTypeVariables: [], StartDate: iso(start), EndDate: iso(end) }) }), 30000, 'Apple Health workout read');
       activities = workoutItems(result);
     } catch (error) { warnings.push(classifyHealthError(error).message); }
     try {
@@ -343,7 +402,7 @@ async function readRecent() {
   if (!granted || granted.exercise) {
     try {
       const bridge = await kotlinBridge();
-      const sessionResult = await bridge.readWorkouts({ days: 30 });
+      const sessionResult = await withTimeout(bridge.readWorkouts({ days: 30 }), 30000, 'Health Connect workout read');
       if (Array.isArray(sessionResult?.activities)) activities.push(...sessionResult.activities);
     } catch (error) {
       warnings.push(isBridgeMissing(error)
@@ -373,7 +432,7 @@ async function readRecent() {
 async function disconnect() {
   const { Capacitor, HealthFitness } = await plugin();
   if (Capacitor.getPlatform() === 'android') {
-    try { await HealthFitness.disconnectFromHealthConnect(); }
+    try { await withTimeout(HealthFitness.disconnectFromHealthConnect(), 15000, 'Health Connect disconnect'); }
     catch (error) { throw classifyHealthError(error); }
     return { permissionRevoked: true };
   }
@@ -387,7 +446,7 @@ async function openHealthConnect() {
     error.kind = 'unavailable';
     throw error;
   }
-  try { await HealthFitness.openHealthConnect(); }
+  try { await withTimeout(HealthFitness.openHealthConnect(), 15000, 'Opening Health Connect'); }
   catch (error) { throw classifyHealthError(error); }
   return { opened: true };
 }
