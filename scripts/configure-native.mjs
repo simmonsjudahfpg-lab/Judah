@@ -63,6 +63,7 @@ async function configureAndroid() {
   const sourceDir = 'android/app/src/main/java/com/rivl/app';
   await mkdir(sourceDir, { recursive: true });
   await copyFile('native/android/RIVLHealthConnectPlugin.kt', `${sourceDir}/RIVLHealthConnectPlugin.kt`);
+  await copyFile('native/android/RIVLSessionStoragePlugin.kt', `${sourceDir}/RIVLSessionStoragePlugin.kt`);
   await copyFile('native/android/MainActivity.kt', `${sourceDir}/MainActivity.kt`);
   await rm(`${sourceDir}/MainActivity.java`, { force: true });
 
