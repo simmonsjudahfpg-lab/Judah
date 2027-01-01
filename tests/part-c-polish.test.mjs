@@ -76,6 +76,7 @@ test('boot splash paints inline and is removed when auth or app shows', () => {
   assert.match(html, /boot-spinner/);
   assert.match(html, /@media\(prefers-reduced-motion:reduce\)\{#bootSplash \.boot-spinner\{animation:none/);
   assert.match(html, /Still loading — check your connection, then reload\./);
+  assert.match(html, /splash\.remove\(\)/); // failsafe: overlay can never trap the user
   assert.match(app, /function removeBootSplash\(\)\{document\.getElementById\('bootSplash'\)\?\.remove\(\)\}/);
   assert.match(app, /function showAuth\(mode='login'\)\{removeBootSplash\(\);/);
   assert.match(app, /function showApp\(page\)\{removeBootSplash\(\);/);

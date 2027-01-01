@@ -57,8 +57,9 @@ test('every nav item maps to a real renderer and heading', () => {
 
 test('sidebar clicks are delegated for BOTH nav groups (Stats/Squads were dead)', () => {
   // Regression: only #sideNav had a listener; the lower nav (Stats/Squads)
-  // had none, so those items did nothing on desktop.
-  assert.match(app, /\$\('\.sidebar'\)\.addEventListener\('click',navClick\)/);
+  // had none. Delegation now lives on #appShell, covering both sidebar
+  // groups, the mobile nav and in-page [data-page] buttons exactly once.
+  assert.match(app, /\$\('#appShell'\)\.addEventListener\('click',navClick\)/);
   assert.match(html, /id="sideNavLower"/);
 });
 
