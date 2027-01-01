@@ -32,6 +32,7 @@ class MainActivity : BridgeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(RIVLHealthConnectPlugin::class.java)
+        registerPlugin(RIVLSessionStoragePlugin::class.java)
         super.onCreate(savedInstanceState)
         openHealthPrivacyPolicy(intent)
     }

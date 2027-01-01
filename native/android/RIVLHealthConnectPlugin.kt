@@ -5,6 +5,7 @@ import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import com.getcapacitor.JSArray
@@ -19,6 +20,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.Period
+import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -28,7 +32,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * (getWorkoutData is iOS-only) and no availability/granted-permission
  * check, and its requestHealthPermissions() errored on a Galaxy A55.
  * So availability, the permission request, and workout/distance reads
- * live here; daily steps still come from the plugin's getData().
+ * live here. Daily steps live here too: the plugin getData() result
+ * shape is undocumented, so a mismatch parsed silently as "no
+ * activities" on a device where Health Connect showed RIVL allowed.
  * Only three read permissions are ever requested: steps, distance and
  * exercise sessions. This still needs a physical-device test.
  */
@@ -171,6 +177,81 @@ class RIVLHealthConnectPlugin : Plugin() {
         }
     }
 
+    /**
+     * Daily step totals for the last [days] local days (including today),
+     * via Health Connect aggregation so overlapping sources (phone +
+     * watch + Samsung Health) are de-duplicated by Health Connect itself
+     * instead of summed raw. Returns every day bucket, zero-step days
+     * included, plus checkedDays, so JS can tell "checked, none found"
+     * apart from a failed read. Shape:
+     * { days: [{date: "2027-01-01", steps: 1234,
+     *           started_at: "<local-midnight instant>"}], checkedDays: 31 }
+     */
+    @PluginMethod
+    fun readSteps(call: PluginCall) {
+        val days = (call.getInt("days") ?: 31).coerceIn(1, 90)
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                if (sdkStatus() != HealthConnectClient.SDK_AVAILABLE) {
+                    withContext(Dispatchers.Main) {
+                        call.reject(
+                            "Health Connect is not available on this device. Install or update Health Connect and try again.",
+                            "HC_UNAVAILABLE"
+                        )
+                    }
+                    return@launch
+                }
+                val client = HealthConnectClient.getOrCreate(context)
+                val stepsPermission = HealthPermission.getReadPermission(StepsRecord::class)
+                if (stepsPermission !in client.permissionController.getGrantedPermissions()) {
+                    withContext(Dispatchers.Main) {
+                        call.reject(
+                            "RIVL does not have permission to read steps from Health Connect.",
+                            "HC_PERMISSION_DENIED"
+                        )
+                    }
+                    return@launch
+                }
+                val zone = ZoneId.systemDefault()
+                val today = LocalDate.now(zone)
+                val startDay = today.minusDays((days - 1).toLong())
+                // LocalDateTime range + 1-day slicer = local-midnight
+                // buckets, today included (end is tomorrow midnight).
+                val buckets = client.aggregateGroupByPeriod(
+                    AggregateGroupByPeriodRequest(
+                        metrics = setOf(StepsRecord.COUNT_TOTAL),
+                        timeRangeFilter = TimeRangeFilter.between(
+                            startDay.atStartOfDay(),
+                            today.plusDays(1).atStartOfDay()
+                        ),
+                        timeRangeSlicer = Period.ofDays(1)
+                    )
+                )
+                val byDay = buckets.associate { bucket ->
+                    bucket.startTime.toLocalDate() to (bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L)
+                }
+                val output = JSArray()
+                var day = startDay
+                while (!day.isAfter(today)) {
+                    output.put(
+                        JSObject()
+                            .put("date", day.toString())
+                            .put("steps", byDay[day] ?: 0L)
+                            .put("started_at", day.atStartOfDay(zone).toInstant().toString())
+                    )
+                    day = day.plusDays(1)
+                }
+                withContext(Dispatchers.Main) {
+                    call.resolve(JSObject().put("days", output).put("checkedDays", days))
+                }
+            } catch (error: Exception) {
+                withContext(Dispatchers.Main) {
+                    call.reject(error.message ?: "Could not read Health Connect steps.", "HC_READ_ERROR")
+                }
+            }
+        }
+    }
+
     @PluginMethod
     fun readWorkouts(call: PluginCall) {
         val days = (call.getInt("days") ?: 30).coerceIn(1, 90)
@@ -233,8 +314,12 @@ class RIVLHealthConnectPlugin : Plugin() {
 
                 val output = JSArray()
                 for (record in records) {
+                    // Overlap, not strict containment: a distance record
+                    // that starts/ends a few seconds outside the session
+                    // (common from Samsung Health) was dropped entirely,
+                    // turning a run into a bare "1 session".
                     val distanceKm = distanceRows
-                        .filter { it.startTime >= record.startTime && it.endTime <= record.endTime }
+                        .filter { it.startTime < record.endTime && it.endTime > record.startTime }
                         .sumOf { it.distance.inMeters } / 1000.0
                     val duration = Duration.between(record.startTime, record.endTime).toMinutes().coerceAtLeast(1)
                     val sport = sportFor(record.exerciseType)
