@@ -440,3 +440,11 @@ button svg,label svg,.stat-icon svg,.empty-symbol svg,.challenge-mark svg,.activ
 .btn-danger:disabled{opacity:.6;cursor:wait}
 .post-action{cursor:pointer}
 @media(max-width:560px){.friend-row{flex-wrap:wrap}.friend-actions{width:100%;justify-content:flex-start;padding-left:47px}}
+
+/* Live-QA fix round: visible busy/loading states, icon hard cap. */
+.btn.is-busy{opacity:.75;cursor:wait}
+.btn.is-busy::before{content:'';width:14px;height:14px;flex:none;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;animation:rivl-spin .7s linear infinite}
+@keyframes rivl-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.btn.is-busy::before{animation:none}}
+.page-loading-note{color:var(--muted);font-size:13px;margin:0 0 14px}
+.upload-label svg,.btn svg,label svg{max-width:20px;max-height:20px;flex:none}
