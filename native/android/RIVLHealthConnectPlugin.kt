@@ -84,7 +84,7 @@ class RIVLHealthConnectPlugin : Plugin() {
     }
 
     @PluginMethod
-    fun requestPermissions(call: PluginCall) {
+    override fun requestPermissions(call: PluginCall) {
         val status = sdkStatus()
         if (status != HealthConnectClient.SDK_AVAILABLE) {
             call.reject(
