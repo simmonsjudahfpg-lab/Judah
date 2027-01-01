@@ -20,8 +20,14 @@ class MainActivity : BridgeActivity() {
     private val healthPermissionLauncher = registerForActivityResult(
         PermissionController.createRequestPermissionResultContract()
     ) { grantedPermissions ->
-        permissionCallback?.invoke(grantedPermissions)
+        // Clear before invoking so a re-entrant request cannot be wiped
+        // out by this result. Note: if Android recreates this activity
+        // while the Health Connect screen is open, this callback field is
+        // lost with the old instance and the result is dropped here; the
+        // JS side polls granted status to complete the flow in that case.
+        val callback = permissionCallback
         permissionCallback = null
+        callback?.invoke(grantedPermissions)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

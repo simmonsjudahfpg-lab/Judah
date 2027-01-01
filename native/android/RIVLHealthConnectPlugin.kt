@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * RIVL's own Health Connect bridge.
@@ -33,6 +34,11 @@ import java.time.Instant
  */
 @CapacitorPlugin(name = "RIVLHealthConnect")
 class RIVLHealthConnectPlugin : Plugin() {
+
+    // Guards against a double-tap launching two permission screens and
+    // overwriting the single activity callback, which would strand the
+    // first JS promise forever.
+    private val permissionRequestInFlight = AtomicBoolean(false)
 
     private fun sdkStatus(): Int =
         HealthConnectClient.getSdkStatus(context, "com.google.android.apps.healthdata")
@@ -83,8 +89,13 @@ class RIVLHealthConnectPlugin : Plugin() {
         }
     }
 
+    // Deliberately NOT named requestPermissions: that is Capacitor's own
+    // permission-alias contract on the Plugin base class. Overriding it
+    // for a custom Health Connect flow risks dispatch confusion; the JS
+    // side calls this name, and the override below only keeps older web
+    // bundles working.
     @PluginMethod
-    override fun requestPermissions(call: PluginCall) {
+    fun requestHealthPermissions(call: PluginCall) {
         val status = sdkStatus()
         if (status != HealthConnectClient.SDK_AVAILABLE) {
             call.reject(
@@ -98,9 +109,41 @@ class RIVLHealthConnectPlugin : Plugin() {
             call.reject("RIVL could not open the Health Connect permission screen.", "HC_UNAVAILABLE")
             return
         }
-        host.requestHealthReadPermissions { granted ->
-            call.resolve(JSObject().put("granted", grantedObject(granted)))
+        if (!permissionRequestInFlight.compareAndSet(false, true)) {
+            call.reject(
+                "A Health Connect permission request is already open. Finish it, then try again.",
+                "HC_REQUEST_IN_FLIGHT"
+            )
+            return
         }
+        // Retain the call across the activity-result round trip, and launch
+        // on the main thread: plugin methods run on Capacitor's task
+        // thread, and ActivityResultLauncher.launch is a UI operation.
+        // Without this, a lost result left the JS promise unsettled and
+        // the UI stuck on "Waiting for the health permission screen" even
+        // after the user granted access in Health Connect.
+        bridge.saveCall(call)
+        host.runOnUiThread {
+            try {
+                host.requestHealthReadPermissions { granted ->
+                    permissionRequestInFlight.set(false)
+                    bridge.releaseCall(call)
+                    call.resolve(JSObject().put("granted", grantedObject(granted)))
+                }
+            } catch (error: Exception) {
+                permissionRequestInFlight.set(false)
+                bridge.releaseCall(call)
+                call.reject(
+                    error.message ?: "RIVL could not open the Health Connect permission screen.",
+                    "HC_UNAVAILABLE"
+                )
+            }
+        }
+    }
+
+    @PluginMethod
+    override fun requestPermissions(call: PluginCall) {
+        requestHealthPermissions(call)
     }
 
     // Kept for older web bundles that still call the exercise-only flow.
@@ -111,8 +154,20 @@ class RIVLHealthConnectPlugin : Plugin() {
             call.reject("RIVL could not open the Health Connect permission screen.", "HC_UNAVAILABLE")
             return
         }
-        host.requestExerciseReadPermission { granted ->
-            call.resolve(JSObject().put("granted", granted))
+        bridge.saveCall(call)
+        host.runOnUiThread {
+            try {
+                host.requestExerciseReadPermission { granted ->
+                    bridge.releaseCall(call)
+                    call.resolve(JSObject().put("granted", granted))
+                }
+            } catch (error: Exception) {
+                bridge.releaseCall(call)
+                call.reject(
+                    error.message ?: "RIVL could not open the Health Connect permission screen.",
+                    "HC_UNAVAILABLE"
+                )
+            }
         }
     }
 
