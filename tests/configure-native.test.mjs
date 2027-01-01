@@ -23,6 +23,7 @@ async function fakeAndroidProject() {
   };
   await write('native/android/MainActivity.kt', '// main\n');
   await write('native/android/RIVLHealthConnectPlugin.kt', '// plugin\n');
+  await write('native/android/RIVLSessionStoragePlugin.kt', '// session storage plugin\n');
   await write('android/build.gradle', "buildscript {\n    dependencies {\n    }\n}\n");
   await write('android/app/build.gradle', "apply plugin: 'com.android.application'\ndependencies {\n}\n");
   await write('android/variables.gradle', 'ext {\n    minSdkVersion = 24\n}\n');

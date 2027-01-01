@@ -152,3 +152,73 @@ test('timeout errors classify into a retryable UI state', () => {
   assert.match(classified.message, /did not respond in time/);
   assert.match(classified.message, /Try again/);
 });
+
+/* --- Health sync visibility regressions ---
+ * Judah (Galaxy A55): Health Connect showed RIVL allowed but sync
+ * appeared to do nothing. Steps must import on their own (no workout
+ * needed), zero days must read as "checked, none found", and a re-sync
+ * of identical data must read as "already up to date", not failure. */
+const { bridgeStepActivities, summarizeActivities, healthSyncSummary } =
+  await import('../web/native-health.js');
+
+test('bridge steps-only days import without any workout', () => {
+  const rows = bridgeStepActivities({ checkedDays: 31, days: [
+    { date: '2026-12-30', steps: 0, started_at: '2026-12-29T22:00:00Z' },
+    { date: '2026-12-31', steps: 8432, started_at: '2026-12-30T22:00:00Z' },
+    { date: '2027-01-01', steps: 1204, started_at: '2026-12-31T22:00:00Z' }
+  ] });
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map(r => [r.source_id, r.metric, r.value]),
+    [['steps:2026-12-31', 'steps', 8432], ['steps:2027-01-01', 'steps', 1204]]);
+  assert.equal(rows[1].started_at, '2026-12-31T22:00:00Z');
+  assert.equal(rows[0].title, 'Daily steps · Health Connect');
+});
+
+test('bridge all-zero days are a real empty result, garbage is not', () => {
+  assert.deepEqual(bridgeStepActivities({ checkedDays: 31, days: [
+    { date: '2027-01-01', steps: 0, started_at: '2026-12-31T22:00:00Z' }] }), []);
+  assert.equal(bridgeStepActivities(null), null);
+  assert.equal(bridgeStepActivities({ results: '[]' }), null);
+  assert.deepEqual(bridgeStepActivities({ days: [{ date: 'nope', steps: 5 }, { date: '2027-01-01', steps: -3 }] }), []);
+});
+
+test('plugin step buckets keep their local day, not the UTC day', () => {
+  const localMidnight = new Date(2027, 0, 1, 0, 0, 0);
+  const rows = stepActivities({ results: JSON.stringify([
+    { Date: localMidnight.toISOString(), Value: 5000 }]) }, 'Health Connect');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].source_id, 'steps:2027-01-01');
+});
+
+test('plugin step shapes with Steps/count keys are not silently dropped', () => {
+  const rows = stepActivities({ results: JSON.stringify({ Data: [
+    { date: '2026-12-31', Steps: 7000 },
+    { start_time: '2027-01-01T00:00:00Z', count: '2500' }
+  ] }) }, 'Health Connect');
+  assert.ok(rows.some(r => r.value === 7000));
+  assert.ok(rows.some(r => r.value === 2500));
+});
+
+test('summarize counts step days, step total and workouts separately', () => {
+  const found = summarizeActivities([
+    { metric: 'steps', value: 8432 }, { metric: 'steps', value: 1204 },
+    { metric: 'distance_km', value: 5.2, sport: 'running' },
+    { metric: 'sessions', value: 1, sport: 'gym' }
+  ]);
+  assert.deepEqual(found, { total: 4, stepDays: 2, stepsTotal: 9636, workouts: 2 });
+  assert.deepEqual(summarizeActivities([]), { total: 0, stepDays: 0, stepsTotal: 0, workouts: 0 });
+});
+
+test('sync summary distinguishes none-found, duplicates and real imports', () => {
+  const none = healthSyncSummary({ found: summarizeActivities([]), checkedDays: 31 });
+  assert.match(none, /no steps or workouts found/);
+  assert.match(none, /last 31 days/);
+
+  const found = summarizeActivities([{ metric: 'steps', value: 8432 }]);
+  const dup = healthSyncSummary({ found, checkedDays: 31, imported: 0, updated: 0, duplicates: 1 });
+  assert.match(dup, /Found 1 step day \(8,432 steps\) and 0 workouts/);
+  assert.match(dup, /Already up to date/);
+
+  const real = healthSyncSummary({ found, checkedDays: 31, imported: 1, updated: 0, duplicates: 0, rejected: 2 });
+  assert.match(real, /imported 1 new, updated 0, 0 already up to date, rejected 2/);
+});
