@@ -9,10 +9,15 @@
  *     Android: that call failed on a Galaxy A55 with "There was an error
  *     requesting the variable permissions", and the plugin exposes no
  *     availability or granted-permission check to diagnose it with.
- *   - Daily steps are read with the plugin's getData() (STEPS is a real,
- *     supported Android variable in 1.0.5). Workouts and their distance are
- *     read by the Kotlin bridge, because the plugin's getWorkoutData() is
- *     iOS-only in 1.0.5 (it rejects as UNIMPLEMENTED on Android).
+ *   - Daily steps and workouts/distance are read by the Kotlin bridge
+ *     (aggregateGroupByPeriod for steps, exercise sessions + distance for
+ *     workouts). Steps used to go through the plugin's getData(): its
+ *     query shape matches the 1.0.5 README, but the result-block shape is
+ *     undocumented (produced by the bundled ionhealthfitness-android
+ *     library), so a shape mismatch silently parsed as "no activities"
+ *     while Health Connect showed RIVL allowed. The plugin path remains
+ *     only as a fallback for older APKs without bridge.readSteps(), and
+ *     the plugin's getWorkoutData() is iOS-only in 1.0.5 anyway.
  *   - If the Kotlin bridge is missing (older APK), connect() falls back to
  *     the plugin request below so the button still does something real.
  *
@@ -116,8 +121,8 @@ export function pointsFromQuery(result) {
     if (depth > 7 || value == null) return;
     if (Array.isArray(value)) { value.forEach(v => visit(v, depth+1)); return; }
     if (typeof value !== 'object') return;
-    const rawDate = first(value, ['Date','date','StartDate','startDate','startTime','start_time','Time','time','timestamp']);
-    const rawValue = first(value, ['Value','value','Total','total','Sum','sum','Count','count','Quantity','quantity']);
+    const rawDate = first(value, ['Date','date','Day','day','StartDate','startDate','startTime','start_time','Time','time','timestamp','bucketStart','BucketStart']);
+    const rawValue = first(value, ['Value','value','Total','total','Sum','sum','Count','count','Steps','steps','stepCount','StepCount','Quantity','quantity','Amount','amount']);
     const date = toDate(rawDate), number = safeNum(rawValue);
     if (date && number !== null && number > 0) found.push({date, value:number, unit:String(first(value,['Unit','unit'])||'')});
     for (const child of Object.values(value)) {
@@ -129,20 +134,75 @@ export function pointsFromQuery(result) {
   for (const point of found) unique.set(`${point.date.toISOString().slice(0,10)}|${point.value}`, point);
   return [...unique.values()];
 }
-/* One steps activity per UTC day. If a query returns several buckets for a
- * day, keep the largest total rather than summing overlapping buckets. */
+/* One steps activity per LOCAL day. Health Connect/HealthKit day buckets
+ * start at local midnight (e.g. 22:00Z the previous UTC day in Israel);
+ * truncating to UTC midnight shifted every step day one day back, so
+ * today's steps never showed as today. If a query returns several
+ * buckets for a day, keep the largest total rather than summing
+ * overlapping buckets. */
+const localDayKey = (date) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
 export function stepActivities(result, sourceLabel) {
   const byDay = new Map();
   for (const point of pointsFromQuery(result)) {
-    const date = new Date(point.date); date.setUTCHours(0,0,0,0);
-    const day = date.toISOString().slice(0,10);
+    const day = localDayKey(point.date);
+    const midnight = new Date(point.date); midnight.setHours(0,0,0,0);
     const value = Math.round(point.value);
     if (value > 0 && value > (byDay.get(day)?.value || 0)) {
       byDay.set(day, { source_id: stableId('steps', day), sport:'walking', metric:'steps', value,
-        title:`Daily steps · ${sourceLabel}`, duration_min:0, started_at:iso(date) });
+        title:`Daily steps · ${sourceLabel}`, duration_min:0, started_at:iso(midnight) });
     }
   }
   return [...byDay.values()].sort((a,b) => a.started_at.localeCompare(b.started_at));
+}
+/* Kotlin bridge readSteps() shape: { days: [{date:'YYYY-MM-DD' (local),
+ * steps:n, started_at:ISO instant of local midnight}], checkedDays:n }.
+ * Zero-step days are returned by the bridge so "checked, none found" is
+ * distinguishable from "read failed"; only positive days become
+ * activities. Returns null when the shape is not the bridge shape, so
+ * callers can fall back instead of treating garbage as an empty result. */
+export function bridgeStepActivities(result, sourceLabel='Health Connect') {
+  if (!result || !Array.isArray(result.days)) return null;
+  const byDay = new Map();
+  for (const row of result.days) {
+    const day = String(row?.date || '');
+    const value = Math.round(Number(row?.steps));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(value) || value <= 0) continue;
+    const started = toDate(row?.started_at) || new Date(`${day}T00:00:00`);
+    if (!started) continue;
+    if (value > (byDay.get(day)?.value || 0)) {
+      byDay.set(day, { source_id: stableId('steps', day), sport:'walking', metric:'steps', value,
+        title:`Daily steps · ${sourceLabel}`, duration_min:0, started_at:iso(started) });
+    }
+  }
+  return [...byDay.values()].sort((a,b) => a.started_at.localeCompare(b.started_at));
+}
+export function summarizeActivities(activities) {
+  const rows = activities || [];
+  const stepRows = rows.filter(a => a?.metric === 'steps');
+  return {
+    total: rows.length,
+    stepDays: stepRows.length,
+    stepsTotal: stepRows.reduce((sum, a) => sum + (Number(a.value) || 0), 0),
+    workouts: rows.length - stepRows.length
+  };
+}
+/* Honest one-line sync outcome: what was found (by type), what the server
+ * did with it, and the none-found / already-up-to-date cases spelled out
+ * so a 0-import sync never looks like a silent failure. */
+export function healthSyncSummary({ found, checkedDays, imported=0, updated=0, duplicates=0, rejected=0, sourceLabel='Health Connect' }={}) {
+  const f = found || { total:0, stepDays:0, stepsTotal:0, workouts:0 };
+  const checked = checkedDays ? ` in the last ${checkedDays} days` : '';
+  if (!f.total) {
+    return `Checked ${sourceLabel}${checked}: no steps or workouts found. ` +
+      `If your phone or watch has not written activity to ${sourceLabel} yet, there is nothing to import.`;
+  }
+  const foundText = `Found ${f.stepDays} step day${f.stepDays===1?'':'s'} (${f.stepsTotal.toLocaleString()} steps) and ${f.workouts} workout${f.workouts===1?'':'s'}${checked}.`;
+  if (!imported && !updated && duplicates >= f.total && !rejected) {
+    return `${foundText} Already up to date — all ${duplicates} were already in RIVL, nothing new to import.`;
+  }
+  const parts = [`imported ${imported} new`, `updated ${updated}`, `${duplicates} already up to date`];
+  if (rejected) parts.push(`rejected ${rejected}`);
+  return `${foundText} ${parts.join(', ')}.`;
 }
 export function dedupeActivities(activities) {
   const byId = new Map();
@@ -382,7 +442,9 @@ async function readRecent() {
       activities.push(...stepActivities(await querySteps(), 'Apple Health'));
     } catch (error) { warnings.push(classifyHealthError(error).message); }
     if (!activities.length && warnings.length) throw classifyHealthError(new Error(warnings[0]));
-    return { source: 'healthkit', activities: dedupeActivities(activities), warnings };
+    const deduped = dedupeActivities(activities);
+    return { source: 'healthkit', activities: deduped, warnings,
+      diagnostics: { checkedDays: 31, ...summarizeActivities(deduped) } };
   }
 
   const android = await androidStatus();
@@ -398,35 +460,73 @@ async function readRecent() {
     throw error;
   }
   const warnings = [];
+  const readErrors = [];
   const activities = [];
+  let checkedDays = 31;
   if (!granted || granted.exercise) {
     try {
       const bridge = await kotlinBridge();
       const sessionResult = await withTimeout(bridge.readWorkouts({ days: 30 }), 30000, 'Health Connect workout read');
       if (Array.isArray(sessionResult?.activities)) activities.push(...sessionResult.activities);
+      else readErrors.push('Health Connect workout read returned an unexpected result.');
     } catch (error) {
-      warnings.push(isBridgeMissing(error)
-        ? 'Workout import is not available in this build yet; steps can still sync.'
-        : classifyHealthError(error).message);
+      if (isBridgeMissing(error)) {
+        warnings.push('Workout import is not available in this build yet; steps can still sync.');
+      } else {
+        const message = classifyHealthError(error).message;
+        warnings.push(message); readErrors.push(message);
+      }
     }
   } else {
     warnings.push('Workout permission is off in Health Connect, so only steps were read.');
   }
   if (!granted || granted.steps) {
+    // Bridge first: known shape, local-day buckets, checked-day count.
+    // The plugin getData() path is only a fallback for older APKs whose
+    // bridge has no readSteps (or returns an unrecognised shape); a
+    // successful bridge read of all-zero days is authoritative and must
+    // not be masked by falling back.
+    let stepsRead = false;
     try {
-      activities.push(...stepActivities(await querySteps(), 'Health Connect'));
-    } catch (error) { warnings.push(classifyHealthError(error).message); }
+      const bridge = await kotlinBridge();
+      if (typeof bridge.readSteps === 'function') {
+        const stepResult = await withTimeout(bridge.readSteps({ days: 31 }), 30000, 'Health Connect steps read');
+        const rows = bridgeStepActivities(stepResult, 'Health Connect');
+        if (rows) {
+          activities.push(...rows);
+          if (Number(stepResult.checkedDays) > 0) checkedDays = Number(stepResult.checkedDays);
+          stepsRead = true;
+        }
+      }
+    } catch (error) {
+      if (!isBridgeMissing(error)) {
+        const message = classifyHealthError(error).message;
+        warnings.push(message); readErrors.push(message);
+      }
+    }
+    if (!stepsRead && !readErrors.length) {
+      try {
+        activities.push(...stepActivities(await querySteps(), 'Health Connect'));
+      } catch (error) {
+        const message = classifyHealthError(error).message;
+        warnings.push(message); readErrors.push(message);
+      }
+    }
   } else {
     warnings.push('Steps permission is off in Health Connect, so only workouts were read.');
   }
-  if (!activities.length && warnings.length && granted && (granted.steps || granted.exercise)) {
-    // Permission exists but every read failed: surface it as an error with
-    // retry, not as a successful empty sync.
-    const error = new Error(warnings[0]);
+  if (!activities.length && readErrors.length) {
+    // A read actually failed (as opposed to a permission being off):
+    // surface it as an error with retry, not as a successful empty sync.
+    // This also covers the legacy no-bridge case, which previously
+    // reported "Synced. No supported recent activities were found."
+    const error = new Error(readErrors[0]);
     error.kind = 'error'; error.warnings = warnings;
     throw error;
   }
-  return { source: 'health_connect', activities: dedupeActivities(activities), warnings, granted };
+  const deduped = dedupeActivities(activities);
+  return { source: 'health_connect', activities: deduped, warnings, granted,
+    diagnostics: { checkedDays, ...summarizeActivities(deduped) } };
 }
 
 async function disconnect() {
@@ -451,4 +551,4 @@ async function openHealthConnect() {
   return { opened: true };
 }
 
-window.RIVLHealth = { connect, readRecent, disconnect, status, openHealthConnect };
+window.RIVLHealth = { connect, readRecent, disconnect, status, openHealthConnect, healthSyncSummary };

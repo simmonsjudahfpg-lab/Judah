@@ -10,8 +10,29 @@
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="stylesheet" href="./styles.css">
   <title>RIVL | Compete together</title>
+  <style>
+    /* Boot splash: inline so it paints before styles.css/app.js load.
+       Removed by app.js (removeBootSplash) as soon as auth or the app shows. */
+    #bootSplash{position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#0b0d0e;color:#f3f5ef;font-family:system-ui,sans-serif}
+    #bootSplash .boot-brand{font-size:40px;font-weight:800;letter-spacing:-2px}
+    #bootSplash .boot-brand span{color:#b8f34a}
+    #bootSplash .boot-spinner{width:34px;height:34px;border-radius:50%;border:3px solid #252d2d;border-top-color:#b8f34a;animation:boot-spin .8s linear infinite}
+    #bootSplash .boot-note{font-size:13px;color:#a3ada5;margin:0}
+    @keyframes boot-spin{to{transform:rotate(360deg)}}
+    @media(prefers-reduced-motion:reduce){#bootSplash .boot-spinner{animation:none;border-top-color:#252d2d;border-right-color:#b8f34a}}
+  </style>
 </head>
 <body>
+  <div id="bootSplash" role="status" aria-label="Loading RIVL">
+    <div class="boot-brand">R<span>I</span>VL<span>.</span></div>
+    <div class="boot-spinner" aria-hidden="true"></div>
+    <p class="boot-note" id="bootNote">Loading your space…</p>
+  </div>
+  <script>
+    // If the app bundle never boots (offline first load, broken cache),
+    // say so instead of spinning forever. app.js removes the splash on boot.
+    setTimeout(function(){var n=document.getElementById('bootNote');if(n)n.textContent='Still loading — check your connection, then reload.'},15000);
+  </script>
   <div id="authScreen" class="auth-screen hidden">
     <div class="auth-art">
       <div class="auth-mark">R<span>I</span>VL<span class="mark-dot">.</span></div>
@@ -27,10 +48,11 @@
         <form id="authForm" class="form-stack">
           <div id="nameField" class="field hidden"><label>Display name</label><input name="display_name" autocomplete="name" placeholder="How friends see you" maxlength="40"></div>
           <div id="usernameField" class="field hidden"><label>Username</label><input name="username" autocomplete="username" placeholder="e.g. jordan_runs" maxlength="20"></div>
-          <div class="field"><label>Email or username</label><input name="identity" autocomplete="username" placeholder="you@example.com" required></div>
+          <div class="field"><label id="identityLabel" for="identityInput">Email or username</label><input id="identityInput" name="identity" autocomplete="username" placeholder="you@example.com or username" required></div>
           <div class="field"><label>Password</label><input name="password" type="password" autocomplete="current-password" placeholder="At least 8 characters" required></div>
           <div id="authError" class="form-error"></div>
           <button class="btn btn-primary btn-wide" type="submit" id="authSubmit">Sign in <span>↗</span></button>
+          <button class="btn btn-ghost btn-wide hidden" type="button" id="authRetry">Retry saved sign-in</button>
         </form>
         <div class="auth-switch"><span id="authSwitchText">New to RIVL?</span> <button id="authSwitch" class="text-btn">Create account</button></div>
         <div class="demo-divider"><span>OR TRY IT OUT</span></div>
@@ -51,16 +73,17 @@
         <button data-page="focus" class="nav-item"><i data-i="timer"></i><span>Focus</span></button>
         <button data-page="coach" class="nav-item"><i data-i="spark"></i><span>Coach</span></button>
         <button data-page="home" class="nav-item"><i data-i="grid"></i><span>Overview</span></button>
-        <button data-page="compete" class="nav-item"><i data-i="trophy"></i><span>Competitions</span><b id="challengeCount" class="nav-count">0</b></button>
-        <button data-page="activity" class="nav-item"><i data-i="activity"></i><span>Activity</span></button>
+        <button data-page="compete" class="nav-item"><i data-i="trophy"></i><span>Competitions</span><b id="challengeCount" class="nav-count hidden">0</b></button>
+        <button data-page="activity" class="nav-item"><i data-i="dumbbell"></i><span>Train</span></button>
         <button data-page="social" class="nav-item"><i data-i="users"></i><span>Community</span></button>
-        <button data-page="friends" class="nav-item"><i data-i="user-plus"></i><span>Friends</span><b id="requestCount" class="nav-count alert">0</b></button>
+        <button data-page="friends" class="nav-item"><i data-i="user-plus"></i><span>Friends</span><b id="requestCount" class="nav-count alert hidden">0</b></button>
         <button data-page="messages" class="nav-item"><i data-i="message"></i><span>Messages</span></button>
       </nav>
       <div class="side-label side-label-lower">YOUR PROGRESS</div>
-      <nav class="side-nav">
+      <nav class="side-nav" id="sideNavLower">
         <button data-page="stats" class="nav-item"><i data-i="chart"></i><span>Stats & records</span></button>
         <button data-page="squads" class="nav-item"><i data-i="shield"></i><span>Squads</span></button>
+        <button data-page="more" class="nav-item"><i data-i="more"></i><span>More</span></button>
       </nav>
       <div class="sidebar-spacer"></div>
       <div class="sidebar-tip"><div class="tip-icon">✳</div><strong>MAKE IT COUNT.</strong><p>Every session moves the board. Show up, log it, climb.</p></div>
