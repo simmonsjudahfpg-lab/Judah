@@ -124,7 +124,73 @@ user emails and password hashes, so backups must go to **private storage
 only** — never this public repo, GitHub Actions artifacts, or releases. No
 scheduled backup is configured yet.
 
-This backend is an early release candidate, not yet hardened for a large public service. Add monitoring, rate limiting, backups, account recovery/deletion workflows and a moderation process before a broad public launch.
+This backend is an early release candidate, not yet hardened for a large public service. Rate limiting and account deletion are in place (below); add monitoring, scheduled backups, password recovery and a moderation process before a broad public launch.
+
+## Security and account lifecycle
+
+Rate limiting (in-memory sliding windows; correct for the current single
+Render instance, resets on restart, and would need a shared store such as
+a DB table or Redis if RIVL ever runs multiple instances). Over-limit
+requests get `429` with a `Retry-After` header and a plain-English wait
+message. Every limit is tunable by env var (see `.env.example`):
+
+- Login: only **failed** attempts count — 10 per 15 minutes per identity
+  (email and username share one bucket) and 30 per 15 minutes per IP. A
+  successful login clears the identity bucket, so typos never lock a
+  real user out. Unknown identities still run the password hash, so
+  timing does not reveal whether an account exists.
+- Register: 5 attempts per hour per email, 20 per hour per IP.
+- Account deletion password checks: 5 failures per 15 minutes per user.
+- Coach messages: 10 per minute per user (on top of the 50/day cap).
+- Uploads: 30 per hour per user (on top of the 2 MB size cap).
+- `X-Forwarded-For` is only trusted behind a known proxy (on Render, or
+  with `RIVL_TRUST_PROXY=1`), and only its first hop is used; otherwise
+  the direct peer IP is used so clients cannot spoof their way out of
+  the per-IP limits.
+
+Account deletion: `DELETE /api/me` with `{password}` (Profile → Danger
+zone in the app). Wrong passwords get `403` and change nothing. On
+success the account and its data are erased in one transaction: user
+row, all sessions, friends/requests/blocks, activities and challenge
+entries, posts and reactions, direct messages (both directions),
+squad/challenge messages and memberships, reports by or about the user
+or their posts/DMs, tasks, habits and check-ins, focus sessions, coach
+history, and uploaded photo blobs (owned uploads, plus legacy unowned
+blobs only that user referenced). Shared content is **deleted, not
+anonymised** — message text and scores can identify a person, and
+leaderboards recompute without the deleted entries. Challenges and
+squads the user created pass to the earliest-joined remaining member;
+ones with no other members are deleted. The freed email/username can
+register again.
+
+Report and block: `POST /api/report` (`user`, `post`, or `message` = a
+direct message sent to the reporter; targets are validated and repeat
+reports are idempotent), `POST /api/block`, `POST /api/unblock`, and
+`GET /api/blocks` (Profile → Blocked athletes). Blocking removes the
+friendship and pending requests and closes every contact surface both
+ways: DMs, friend requests, user search, feed posts, post reactions,
+notifications, and the blocked athlete's messages in shared
+squad/challenge chats (leaderboards still show their name/score —
+competition integrity). Unblocking lifts the block only; it does not
+restore the friendship. Entry points: Friends rows and incoming
+requests, the Messages header, feed post cards, and Find-people search
+results. There is **no moderation dashboard yet**: reports are stored
+in the `reports` table for the operator to review directly in the
+database until one is built.
+
+Deferred, deliberately not faked:
+
+- **Password reset** needs a transactional email provider (none is
+  configured or paid for). Options when Judah chooses: a free-tier
+  sender such as Resend/Brevo/SendGrid (needs a verified sending
+  domain for deliverability), then a single-use expiring token table,
+  a reset page, and session revocation on reset. Until then there is
+  no reset link in the app, because a link that cannot send mail would
+  be a fake feature; a locked-out user needs operator help.
+- **Moderation dashboard** (admin allowlist by env var, report queue,
+  dismiss/remove-content/ban actions, audit log) is scoped but not
+  built; blocking already gives users immediate protection, and the
+  reports table is reviewable by the operator in the meantime.
 
 ## Automated mobile build workflow
 

@@ -12,6 +12,8 @@ import urllib.request, urllib.error
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 import os, json, sqlite3, secrets, hashlib, base64, mimetypes, re, math, uuid
+import threading, time, ipaddress
+from collections import deque
 from contextlib import contextmanager
 
 ROOT = Path(__file__).resolve().parent
@@ -21,6 +23,97 @@ DB_PATH = DATA_DIR / 'rivl.sqlite3'
 PORT = int(os.environ.get('PORT', '8765'))
 MAX_BODY = 8 * 1024 * 1024
 MAX_UPLOAD = 2 * 1024 * 1024
+# Sessions: 90 days, sliding-renewed on /me when within 30 days of expiry,
+# but never beyond 180 days from creation -- active users stay signed in,
+# a stolen token still dies, and only hashes are stored.
+SESSION_DAYS = 90
+SESSION_RENEW_WITHIN_DAYS = 30
+SESSION_MAX_DAYS = 180
+
+# --- Rate limiting -------------------------------------------------------
+# In-memory sliding windows. This is correct for the current single
+# Render instance; it resets on restart and would need a shared store
+# (e.g. a DB table or Redis) if RIVL ever runs multiple instances.
+# Limits are generous for a person and tight for a script: only FAILED
+# logins count, and a successful login clears that identity's bucket,
+# so normal use (including a few typos) never locks anyone out.
+# Every limit can be tuned by env var without a code change; invalid or
+# non-positive values fall back to the secure default.
+def _rate_env(name, default):
+    try:
+        value = int(os.environ.get(name, ''))
+        return value if value > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+RATE_LOGIN_IDENTITY_MAX = _rate_env('RIVL_RATE_LOGIN_IDENTITY_MAX', 10)   # failed / 15 min
+RATE_LOGIN_IP_MAX = _rate_env('RIVL_RATE_LOGIN_IP_MAX', 30)               # failed / 15 min
+RATE_LOGIN_WINDOW = _rate_env('RIVL_RATE_LOGIN_WINDOW_SEC', 15 * 60)
+RATE_REGISTER_IDENTITY_MAX = _rate_env('RIVL_RATE_REGISTER_IDENTITY_MAX', 5)   # attempts / hour
+RATE_REGISTER_IP_MAX = _rate_env('RIVL_RATE_REGISTER_IP_MAX', 20)              # attempts / hour
+RATE_REGISTER_WINDOW = _rate_env('RIVL_RATE_REGISTER_WINDOW_SEC', 60 * 60)
+RATE_DELETE_PASSWORD_MAX = _rate_env('RIVL_RATE_DELETE_PASSWORD_MAX', 5)  # failed / 15 min / user
+RATE_DELETE_PASSWORD_WINDOW = _rate_env('RIVL_RATE_DELETE_PASSWORD_WINDOW_SEC', 15 * 60)
+RATE_COACH_USER_MAX = _rate_env('RIVL_RATE_COACH_USER_MAX', 10)           # messages / minute / user
+RATE_COACH_WINDOW = _rate_env('RIVL_RATE_COACH_WINDOW_SEC', 60)
+RATE_UPLOAD_USER_MAX = _rate_env('RIVL_RATE_UPLOAD_USER_MAX', 30)         # uploads / hour / user
+RATE_UPLOAD_WINDOW = _rate_env('RIVL_RATE_UPLOAD_WINDOW_SEC', 60 * 60)
+
+class SlidingWindowLimiter:
+    """Thread-safe sliding-window counter keyed by an arbitrary string."""
+    def __init__(self):
+        self._buckets = {}
+        self._lock = threading.Lock()
+    def _prune(self, key, window, at):
+        bucket = self._buckets.get(key)
+        if bucket is None:
+            bucket = self._buckets[key] = deque()
+        while bucket and bucket[0] <= at - window:
+            bucket.popleft()
+        return bucket
+    def retry_after(self, key, limit, window, at=None):
+        """Seconds until another attempt is allowed, or 0 if allowed now."""
+        at = time.monotonic() if at is None else at
+        with self._lock:
+            bucket = self._prune(key, window, at)
+            if len(bucket) < limit:
+                return 0
+            return max(1, math.ceil(bucket[0] + window - at))
+    def record(self, key, window, at=None):
+        at = time.monotonic() if at is None else at
+        with self._lock:
+            self._prune(key, window, at).append(at)
+            # Opportunistic cleanup so one-off keys cannot grow forever.
+            if len(self._buckets) > 10000:
+                stale = [k for k, b in self._buckets.items()
+                         if not b or b[-1] <= at - window]
+                for k in stale:
+                    del self._buckets[k]
+    def clear(self, key):
+        with self._lock:
+            self._buckets.pop(key, None)
+
+RATE_LIMITER = SlidingWindowLimiter()
+
+def client_ip(handler):
+    """Best client IP for rate limiting.
+
+    X-Forwarded-For is only trusted when a known proxy is in front of us:
+    on Render (RENDER is set by the platform) or when the operator sets
+    RIVL_TRUST_PROXY=1. Otherwise any direct client could spoof the
+    header to evade the per-IP limit, so it is ignored. When trusted,
+    only the first (leftmost) hop is used and it must parse as an IP.
+    """
+    peer = handler.client_address[0] if handler.client_address else ''
+    if os.environ.get('RENDER') or os.environ.get('RIVL_TRUST_PROXY') == '1':
+        forwarded = handler.headers.get('X-Forwarded-For', '')
+        first = forwarded.split(',')[0].strip() if forwarded else ''
+        if first:
+            try:
+                return str(ipaddress.ip_address(first))
+            except ValueError:
+                pass
+    return peer or 'unknown'
 
 TURSO_DATABASE_URL = os.environ.get('TURSO_DATABASE_URL', '').strip()
 TURSO_AUTH_TOKEN = os.environ.get('TURSO_AUTH_TOKEN', '').strip()
@@ -112,6 +205,13 @@ def db():
         raw = libsql.connect(TURSO_DATABASE_URL, auth_token=TURSO_AUTH_TOKEN)
     else:
         raw = sqlite3.connect(DB_PATH, timeout=20)
+        # Turso/libSQL treats double quotes as identifiers only; local
+        # SQLite's double-quoted-string-literal fallback (DQS) would mask
+        # SQL that fails in production (e.g. status="pending" in the
+        # friends endpoints). Turn it off so dev/tests match production.
+        if hasattr(raw, 'setconfig'):
+            raw.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)
+            raw.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DDL, False)
     c = _Connection(raw)
     try:
         try: c.execute('PRAGMA foreign_keys=ON')
@@ -138,7 +238,7 @@ def init_db():
         );
         CREATE TABLE IF NOT EXISTS sessions(
           token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          expires_at TEXT NOT NULL
+          expires_at TEXT NOT NULL, created_at TEXT
         );
         CREATE TABLE IF NOT EXISTS friend_requests(
           id INTEGER PRIMARY KEY, sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -223,7 +323,7 @@ def init_db():
         );
         CREATE TABLE IF NOT EXISTS uploads(
           name TEXT PRIMARY KEY, content_type TEXT NOT NULL, data BLOB NOT NULL,
-          created_at TEXT NOT NULL
+          created_at TEXT NOT NULL, owner_id INTEGER
         );
         CREATE TABLE IF NOT EXISTS tasks(
           id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -275,11 +375,23 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_entries_challenge ON challenge_entries(challenge_id,user_id);
         ''')
         # Add provenance columns so imported health data is traceable and deduplicated.
+        session_columns={r['name'] for r in c.execute('PRAGMA table_info(sessions)').fetchall()}
+        if 'created_at' not in session_columns:
+            c.execute('ALTER TABLE sessions ADD COLUMN created_at TEXT')
+            # Pre-renewal sessions lived 30 days; approximate creation so
+            # the 180-day cap still applies to them.
+            c.execute("UPDATE sessions SET created_at=datetime(expires_at,'-30 days') WHERE created_at IS NULL")
         activity_columns={r['name'] for r in c.execute('PRAGMA table_info(activities)').fetchall()}
         if 'source' not in activity_columns: c.execute("ALTER TABLE activities ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'")
         if 'source_id' not in activity_columns: c.execute('ALTER TABLE activities ADD COLUMN source_id TEXT')
         if 'started_at' not in activity_columns: c.execute('ALTER TABLE activities ADD COLUMN started_at TEXT')
         c.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_activity_import_dedupe ON activities(user_id,source,source_id) WHERE source_id IS NOT NULL')
+        # Upload ownership so account deletion can remove a user's blobs.
+        # Legacy rows have owner_id NULL; deletion also sweeps blobs the
+        # user still references (avatar/proof/post/DM) if nobody else does.
+        upload_columns={r['name'] for r in c.execute('PRAGMA table_info(uploads)').fetchall()}
+        if 'owner_id' not in upload_columns: c.execute('ALTER TABLE uploads ADD COLUMN owner_id INTEGER')
+        c.execute('CREATE INDEX IF NOT EXISTS idx_uploads_owner ON uploads(owner_id)')
         # Upgrade early development databases that allowed only one score metric per activity.
         sqlrow=c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='challenge_entries'").fetchone()
         normalized=(sqlrow['sql'] or '').replace(' ','').replace('\n','').lower() if sqlrow else ''
@@ -313,6 +425,127 @@ def verify_password(password, stored):
         actual = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
         return secrets.compare_digest(expected, actual)
     except Exception: return False
+
+# Verified against when a login identity does not exist, so response
+# timing does not reveal whether an email/username is registered.
+_DUMMY_PASSWORD_HASH = hash_password(secrets.token_urlsafe(24))
+
+def _upload_name(url):
+    match = re.fullmatch(r'/uploads/([a-f0-9]{32}\.(?:jpg|png|webp))', str(url or ''))
+    return match.group(1) if match else None
+
+def delete_account(c, uid):
+    """Erase one account and everything tied to it, in one transaction.
+
+    Decisions for shared content (privacy over history): the user's
+    posts, DMs (both directions), squad/challenge messages, challenge
+    entries and reactions are DELETED, not anonymised -- message text
+    and scores can identify a person, and leaderboards are derived
+    from entries so they simply recompute without them. Challenges and
+    squads the user created survive for their other members with
+    ownership transferred to the earliest-joined remaining member; a
+    challenge/squad with no other members is deleted with the account.
+    Reports filed by or about the user (or about their posts/DMs) are
+    deleted with the content they describe. Uploaded blobs owned by
+    the user are deleted, as are legacy unowned blobs they reference
+    that no other user references. Explicit deletes everywhere: do not
+    rely on ON DELETE CASCADE, which Turso may not enforce.
+    """
+    # Collect ids/names needed after rows start disappearing.
+    post_ids = [r['id'] for r in c.execute(
+        'SELECT id FROM posts WHERE user_id=?', (uid,)).fetchall()]
+    dm_ids = [r['id'] for r in c.execute(
+        'SELECT id FROM direct_messages WHERE sender_id=? OR receiver_id=?',
+        (uid, uid)).fetchall()]
+    referenced = set()
+    me = c.execute('SELECT avatar_url FROM users WHERE id=?', (uid,)).fetchone()
+    if me and _upload_name(me['avatar_url']): referenced.add(_upload_name(me['avatar_url']))
+    for sql in ('SELECT proof_url u FROM activities WHERE user_id=?',
+                'SELECT media_url u FROM posts WHERE user_id=?',
+                'SELECT media_url u FROM direct_messages WHERE sender_id=?'):
+        for r in c.execute(sql, (uid,)).fetchall():
+            if _upload_name(r['u']): referenced.add(_upload_name(r['u']))
+
+    # Reports: by the user, about the user, or about their posts/DMs.
+    c.execute('DELETE FROM reports WHERE reporter_id=?', (uid,))
+    c.execute("DELETE FROM reports WHERE target_type='user' AND target_id=?", (uid,))
+    for pid in post_ids:
+        c.execute("DELETE FROM reports WHERE target_type='post' AND target_id=?", (pid,))
+    for mid in dm_ids:
+        c.execute("DELETE FROM reports WHERE target_type='message' AND target_id=?", (mid,))
+
+    # Social graph.
+    c.execute('DELETE FROM blocks WHERE blocker_id=? OR blocked_id=?', (uid, uid))
+    c.execute('DELETE FROM friend_requests WHERE sender_id=? OR receiver_id=?', (uid, uid))
+    c.execute('DELETE FROM friends WHERE user_a=? OR user_b=?', (uid, uid))
+
+    # Content the user authored / took part in.
+    c.execute('DELETE FROM reactions WHERE user_id=?', (uid,))
+    for pid in post_ids:
+        c.execute('DELETE FROM reactions WHERE post_id=?', (pid,))
+    c.execute('DELETE FROM posts WHERE user_id=?', (uid,))
+    c.execute('DELETE FROM direct_messages WHERE sender_id=? OR receiver_id=?', (uid, uid))
+    c.execute('DELETE FROM squad_messages WHERE user_id=?', (uid,))
+    c.execute('DELETE FROM challenge_messages WHERE user_id=?', (uid,))
+    c.execute('DELETE FROM challenge_entries WHERE user_id=?', (uid,))
+    # Other people's rows pointing at this user's activities lose the link.
+    c.execute('''UPDATE posts SET activity_id=NULL WHERE activity_id IN
+                 (SELECT id FROM activities WHERE user_id=?)''', (uid,))
+    c.execute('''UPDATE challenge_entries SET activity_id=NULL WHERE activity_id IN
+                 (SELECT id FROM activities WHERE user_id=?)''', (uid,))
+    c.execute('DELETE FROM activities WHERE user_id=?', (uid,))
+
+    # Challenges/squads: transfer or delete, then drop membership.
+    for ch in c.execute('SELECT id FROM challenges WHERE creator_id=?', (uid,)).fetchall():
+        heir = c.execute('''SELECT user_id FROM challenge_members
+                            WHERE challenge_id=? AND user_id<>?
+                            ORDER BY joined_at, user_id LIMIT 1''',
+                         (ch['id'], uid)).fetchone()
+        if heir:
+            c.execute('UPDATE challenges SET creator_id=? WHERE id=?',
+                      (heir['user_id'], ch['id']))
+        else:
+            c.execute('DELETE FROM challenge_messages WHERE challenge_id=?', (ch['id'],))
+            c.execute('DELETE FROM challenge_entries WHERE challenge_id=?', (ch['id'],))
+            c.execute('DELETE FROM challenge_members WHERE challenge_id=?', (ch['id'],))
+            c.execute('DELETE FROM challenges WHERE id=?', (ch['id'],))
+    c.execute('DELETE FROM challenge_members WHERE user_id=?', (uid,))
+    for sq in c.execute('SELECT id FROM squads WHERE owner_id=?', (uid,)).fetchall():
+        heir = c.execute('''SELECT user_id FROM squad_members
+                            WHERE squad_id=? AND user_id<>?
+                            ORDER BY joined_at, user_id LIMIT 1''',
+                         (sq['id'], uid)).fetchone()
+        if heir:
+            c.execute('UPDATE squads SET owner_id=? WHERE id=?',
+                      (heir['user_id'], sq['id']))
+        else:
+            c.execute('DELETE FROM squad_messages WHERE squad_id=?', (sq['id'],))
+            c.execute('DELETE FROM squad_members WHERE squad_id=?', (sq['id'],))
+            c.execute('DELETE FROM squads WHERE id=?', (sq['id'],))
+    c.execute('DELETE FROM squad_members WHERE user_id=?', (uid,))
+
+    # Private data.
+    c.execute('DELETE FROM habit_checkins WHERE user_id=?', (uid,))
+    c.execute('DELETE FROM habits WHERE user_id=?', (uid,))
+    c.execute('DELETE FROM tasks WHERE user_id=?', (uid,))
+    c.execute('DELETE FROM focus_sessions WHERE user_id=?', (uid,))
+    c.execute('DELETE FROM coach_messages WHERE user_id=?', (uid,))
+
+    # Uploads: owned blobs go; referenced legacy blobs go only if no
+    # other user still references them (e.g. copied avatar URL).
+    c.execute('DELETE FROM uploads WHERE owner_id=?', (uid,))
+    for name in referenced:
+        url = '/uploads/' + name
+        still_used = (
+            c.execute('SELECT 1 FROM users WHERE avatar_url=? AND id<>?', (url, uid)).fetchone() or
+            c.execute('SELECT 1 FROM activities WHERE proof_url=? AND user_id<>?', (url, uid)).fetchone() or
+            c.execute('SELECT 1 FROM posts WHERE media_url=? AND user_id<>?', (url, uid)).fetchone() or
+            c.execute('SELECT 1 FROM direct_messages WHERE media_url=? AND sender_id<>?', (url, uid)).fetchone())
+        if not still_used:
+            c.execute('DELETE FROM uploads WHERE name=? AND owner_id IS NULL', (name,))
+
+    c.execute('DELETE FROM sessions WHERE user_id=?', (uid,))
+    c.execute('DELETE FROM users WHERE id=?', (uid,))
 
 
 def clean_upload_url(value):
@@ -760,17 +993,46 @@ def points_for(ch, sport, metric, value):
     if ch['sport'] not in ('any',sport): return None
     return max(0,float(value))
 
+def create_session(c, user_id):
+    token = secrets.token_urlsafe(36)
+    created = datetime.now(timezone.utc)
+    c.execute('INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)',
+              (hashlib.sha256(token.encode()).hexdigest(), user_id,
+               (created + timedelta(days=SESSION_DAYS)).isoformat(), created.isoformat()))
+    return token
+
+def maybe_renew_session(c, token_hash, expires_at, created_at):
+    """Slide expiry forward when close, capped from creation. Returns
+    the (possibly unchanged) expiry ISO string."""
+    now_dt = datetime.now(timezone.utc)
+    expires = parse_dt(expires_at or '')
+    created = parse_dt(created_at or '')
+    if not expires or expires <= now_dt:
+        return expires_at
+    if expires - now_dt > timedelta(days=SESSION_RENEW_WITHIN_DAYS):
+        return expires_at
+    cap = (created + timedelta(days=SESSION_MAX_DAYS)) if created else None
+    target = now_dt + timedelta(days=SESSION_DAYS)
+    if cap and target > cap:
+        target = cap
+    if target <= expires:
+        return expires_at
+    c.execute('UPDATE sessions SET expires_at=? WHERE token_hash=?', (target.isoformat(), token_hash))
+    return target.isoformat()
+
 class Handler(BaseHTTPRequestHandler):
     server_version='RIVL/1.0'
     def log_message(self, fmt, *args):
         if os.environ.get('RIVL_LOG','0')=='1': super().log_message(fmt,*args)
-    def send_json(self, obj, status=200):
+    def send_json(self, obj, status=200, headers=None):
         active=getattr(self,'_active_conn',None)
         if active is not None:
             try: active.commit()
             except Exception: pass
         raw=json.dumps(obj,ensure_ascii=False).encode()
         self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8')
+        for name, value in (headers or {}).items():
+            self.send_header(name, str(value))
         self.send_header('Access-Control-Allow-Origin', os.environ.get('RIVL_CORS_ORIGIN','*'))
         self.send_header('Vary','Origin')
         self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store')
@@ -785,13 +1047,19 @@ class Handler(BaseHTTPRequestHandler):
         hdr=self.headers.get('Authorization','')
         token=hdr[7:] if hdr.startswith('Bearer ') else ''
         if not token: return None
-        h=hashlib.sha256(token.encode()).hexdigest()
-        row=c.execute('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?',(h,now())).fetchone()
+        h=hashlib.sha256(token.encode()).hexdigest(); self._session_token_hash=h
+        row=c.execute('SELECT u.*, s.expires_at AS session_expires_at, s.created_at AS session_created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?',(h,now())).fetchone()
         return row
     def require(self,c):
         u=self.auth(c)
         if not u: self.send_json({'error':'Please sign in again.'},401); return None
         return u
+    def send_rate_limited(self, retry_after, message):
+        minutes=max(1, math.ceil(retry_after/60))
+        self.send_json({'error':f'{message} Please wait about '
+                                f'{minutes} minute{"s" if minutes!=1 else ""} and try again.',
+                        'retry_after':retry_after},
+                       429, headers={'Retry-After':retry_after})
     def do_OPTIONS(self):
         self.send_response(204); self.send_header('Access-Control-Allow-Origin',os.environ.get('RIVL_CORS_ORIGIN','*')); self.send_header('Vary','Origin'); self.send_header('Access-Control-Allow-Headers','Authorization,Content-Type'); self.send_header('Access-Control-Allow-Methods','GET,POST,PUT,DELETE,OPTIONS'); self.send_header('Access-Control-Max-Age','86400'); self.end_headers()
     def do_GET(self): self.route('GET')
@@ -804,7 +1072,7 @@ class Handler(BaseHTTPRequestHandler):
             self.serve_upload(path); return
         if not path.startswith('/api/'):
             self.serve_static(path); return
-        try: data=self.body() if method in ('POST','PUT') else {}
+        try: data=self.body() if method in ('POST','PUT','DELETE') else {}
         except Exception as e: self.send_json({'error':str(e)},400); return
         try:
             with db() as c:
@@ -813,6 +1081,12 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/register' and method=='POST':
                     email=str(data.get('email','')).strip().lower(); username=re.sub(r'[^a-z0-9_]','',str(data.get('username','')).lower())[:20]
                     name=str(data.get('display_name','')).strip()[:40]; password=str(data.get('password',''))
+                    ip=client_ip(self)
+                    retry=max(RATE_LIMITER.retry_after('register:ip:'+ip,RATE_REGISTER_IP_MAX,RATE_REGISTER_WINDOW),
+                              RATE_LIMITER.retry_after('register:id:'+email,RATE_REGISTER_IDENTITY_MAX,RATE_REGISTER_WINDOW) if email else 0)
+                    if retry: self.send_rate_limited(retry,'Too many account creation attempts.'); return
+                    RATE_LIMITER.record('register:ip:'+ip,RATE_REGISTER_WINDOW)
+                    if email: RATE_LIMITER.record('register:id:'+email,RATE_REGISTER_WINDOW)
                     if not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$',email): self.send_json({'error':'Enter a valid email.'},400); return
                     if len(username)<3 or not name or len(password)<8: self.send_json({'error':'Use a username of at least 3 characters, a display name and a password of 8+ characters.'},400); return
                     try:
@@ -820,12 +1094,38 @@ class Handler(BaseHTTPRequestHandler):
                     except (sqlite3.IntegrityError, ValueError) as e:
                         if not is_unique_error(e): raise
                         self.send_json({'error':'That email or username is already in use.'},409); return
-                    uid=cur.lastrowid; token=secrets.token_urlsafe(36); c.execute('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),uid,(datetime.now(timezone.utc)+timedelta(days=30)).isoformat()))
+                    uid=cur.lastrowid; token=create_session(c,uid)
                     self.send_json({'token':token,'user':safe_user(c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone())},201); return
                 if path=='/api/login' and method=='POST':
-                    ident=str(data.get('identity','')).strip().lower(); row=c.execute('SELECT * FROM users WHERE lower(email)=? OR lower(username)=?',(ident,ident)).fetchone()
-                    if not row or not verify_password(str(data.get('password','')),row['password_hash']): self.send_json({'error':'Email/username or password is incorrect.'},401); return
-                    token=secrets.token_urlsafe(36); c.execute('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),row['id'],(datetime.now(timezone.utc)+timedelta(days=30)).isoformat()))
+                    ident=str(data.get('identity','')).strip().lower()
+                    ip=client_ip(self)
+                    retry=max(RATE_LIMITER.retry_after('login:ip:'+ip,RATE_LOGIN_IP_MAX,RATE_LOGIN_WINDOW),
+                              RATE_LIMITER.retry_after('login:id:'+ident,RATE_LOGIN_IDENTITY_MAX,RATE_LOGIN_WINDOW) if ident else 0)
+                    if retry: self.send_rate_limited(retry,'Too many failed sign-in attempts.'); return
+                    row=c.execute('SELECT * FROM users WHERE lower(email)=? OR lower(username)=?',(ident,ident)).fetchone()
+                    # Bucket by the account's canonical email AND username
+                    # so alternating between them cannot double the limit.
+                    id_keys={'login:id:'+ident} if ident else set()
+                    if row:
+                        id_keys|={'login:id:'+row['email'].lower(),
+                                  'login:id:'+row['username'].lower()}
+                        retry=max([RATE_LIMITER.retry_after(k,RATE_LOGIN_IDENTITY_MAX,RATE_LOGIN_WINDOW)
+                                   for k in id_keys] or [0])
+                        if retry: self.send_rate_limited(retry,'Too many failed sign-in attempts.'); return
+                    # Always run scrypt, even for unknown identities, so
+                    # timing does not reveal whether an account exists.
+                    password_ok=verify_password(str(data.get('password','')),
+                                                row['password_hash'] if row else _DUMMY_PASSWORD_HASH)
+                    if not row or not password_ok:
+                        RATE_LIMITER.record('login:ip:'+ip,RATE_LOGIN_WINDOW)
+                        for k in id_keys: RATE_LIMITER.record(k,RATE_LOGIN_WINDOW)
+                        self.send_json({'error':'Email/username or password is incorrect.'},401); return
+                    # A correct password proves this identity is not under
+                    # attack right now; forget its earlier typos.
+                    RATE_LIMITER.clear('login:id:'+ident)
+                    RATE_LIMITER.clear('login:id:'+row['email'].lower())
+                    RATE_LIMITER.clear('login:id:'+row['username'].lower())
+                    token=create_session(c,row['id'])
                     self.send_json({'token':token,'user':safe_user(row)}); return
                 if path=='/api/logout' and method=='POST':
                     hdr=self.headers.get('Authorization',''); token=hdr[7:] if hdr.startswith('Bearer ') else ''
@@ -834,13 +1134,33 @@ class Handler(BaseHTTPRequestHandler):
                 user=self.require(c)
                 if not user: return
                 uid=user['id']
-                if path=='/api/me' and method=='GET': self.send_json({'user':safe_user(user)}); return
+                if path=='/api/me' and method=='GET':
+                    maybe_renew_session(c,getattr(self,'_session_token_hash',''),user.get('session_expires_at'),user.get('session_created_at'))
+                    self.send_json({'user':safe_user(user)}); return
                 if path=='/api/me' and method=='PUT':
                     name=str(data.get('display_name',user['display_name'])).strip()[:40]; bio=str(data.get('bio',user['bio'])).strip()[:180]; avatar=clean_upload_url(data.get('avatar_url',user['avatar_url']))
                     c.execute('UPDATE users SET display_name=?,bio=?,avatar_url=? WHERE id=?',(name,bio,avatar,uid))
                     self.send_json({'user':safe_user(c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone())}); return
+                if path=='/api/me' and method=='DELETE':
+                    # Permanent account deletion. Password confirmation
+                    # (403, not 401, so clients do not treat a typo as an
+                    # expired session) plus a failure limit so a stolen
+                    # session token cannot brute-force the password.
+                    key=f'delete-password:user:{uid}'
+                    retry=RATE_LIMITER.retry_after(key,RATE_DELETE_PASSWORD_MAX,RATE_DELETE_PASSWORD_WINDOW)
+                    if retry: self.send_rate_limited(retry,'Too many incorrect password attempts.'); return
+                    if not verify_password(str(data.get('password','')),user['password_hash']):
+                        RATE_LIMITER.record(key,RATE_DELETE_PASSWORD_WINDOW)
+                        self.send_json({'error':'That password is incorrect. Your account has not been deleted.'},403); return
+                    RATE_LIMITER.clear(key)
+                    delete_account(c,uid)
+                    self.send_json({'ok':True,'deleted':True}); return
                 if path=='/api/upload' and method=='POST':
-                    url=self.save_upload(c,data); self.send_json({'url':url},201); return
+                    key=f'upload:user:{uid}'
+                    retry=RATE_LIMITER.retry_after(key,RATE_UPLOAD_USER_MAX,RATE_UPLOAD_WINDOW)
+                    if retry: self.send_rate_limited(retry,'Too many uploads.'); return
+                    RATE_LIMITER.record(key,RATE_UPLOAD_WINDOW)
+                    url=self.save_upload(c,data,uid); self.send_json({'url':url},201); return
                 if path=='/api/users/search' and method=='GET':
                     q=str(qs.get('q',[''])[0]).strip().lower()[:40]
                     if len(q)<2: self.send_json({'users':[]}); return
@@ -850,8 +1170,8 @@ class Handler(BaseHTTPRequestHandler):
                     rows=c.execute('''SELECT u.id,u.username,u.display_name,u.bio,u.avatar_url FROM friends f JOIN users u ON u.id=CASE WHEN f.user_a=? THEN f.user_b ELSE f.user_a END WHERE f.user_a=? OR f.user_b=? ORDER BY u.display_name''',(uid,uid,uid)).fetchall()
                     self.send_json({'friends':[dict(r) for r in rows]}); return
                 if path=='/api/friend-requests' and method=='GET':
-                    incoming=c.execute('SELECT fr.*,u.username,u.display_name,u.avatar_url FROM friend_requests fr JOIN users u ON u.id=fr.sender_id WHERE fr.receiver_id=? AND fr.status="pending"',(uid,)).fetchall()
-                    outgoing=c.execute('SELECT fr.*,u.username,u.display_name FROM friend_requests fr JOIN users u ON u.id=fr.receiver_id WHERE fr.sender_id=? AND fr.status="pending"',(uid,)).fetchall()
+                    incoming=c.execute('SELECT fr.*,u.username,u.display_name,u.avatar_url FROM friend_requests fr JOIN users u ON u.id=fr.sender_id WHERE fr.receiver_id=? AND fr.status=?',(uid,'pending')).fetchall()
+                    outgoing=c.execute('SELECT fr.*,u.username,u.display_name FROM friend_requests fr JOIN users u ON u.id=fr.receiver_id WHERE fr.sender_id=? AND fr.status=?',(uid,'pending')).fetchall()
                     self.send_json({'incoming':[dict(r) for r in incoming],'outgoing':[dict(r) for r in outgoing]}); return
                 if path=='/api/friend-requests' and method=='POST':
                     other=int(data.get('user_id',0)); target=c.execute('SELECT id FROM users WHERE id=?',(other,)).fetchone()
@@ -861,14 +1181,14 @@ class Handler(BaseHTTPRequestHandler):
                     if c.execute('SELECT 1 FROM friends WHERE user_a=? AND user_b=?',(lo,hi)).fetchone(): self.send_json({'error':'Already friends.'},409); return
                     existing=c.execute('SELECT * FROM friend_requests WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?)',(uid,other,other,uid)).fetchone()
                     if existing and existing['sender_id']==other and existing['status']=='pending':
-                        c.execute('UPDATE friend_requests SET status="accepted" WHERE id=?',(existing['id'],)); c.execute('INSERT OR IGNORE INTO friends(user_a,user_b,created_at) VALUES(?,?,?)',(lo,hi,now())); self.send_json({'ok':True,'accepted':True}); return
+                        c.execute('UPDATE friend_requests SET status=? WHERE id=?',('accepted',existing['id'])); c.execute('INSERT OR IGNORE INTO friends(user_a,user_b,created_at) VALUES(?,?,?)',(lo,hi,now())); self.send_json({'ok':True,'accepted':True}); return
                     if existing: self.send_json({'error':'A request already exists.'},409); return
                     c.execute('INSERT INTO friend_requests(sender_id,receiver_id,status,created_at) VALUES(?,?,?,?)',(uid,other,'pending',now())); self.send_json({'ok':True},201); return
                 m=re.match(r'^/api/friend-requests/(\d+)/accept$',path)
                 if m and method=='POST':
-                    rid=int(m.group(1)); req=c.execute('SELECT * FROM friend_requests WHERE id=? AND receiver_id=? AND status="pending"',(rid,uid)).fetchone()
+                    rid=int(m.group(1)); req=c.execute('SELECT * FROM friend_requests WHERE id=? AND receiver_id=? AND status=?',(rid,uid,'pending')).fetchone()
                     if not req: self.send_json({'error':'Request not found.'},404); return
-                    lo,hi=sorted((uid,req['sender_id'])); c.execute('UPDATE friend_requests SET status="accepted" WHERE id=?',(rid,)); c.execute('INSERT OR IGNORE INTO friends(user_a,user_b,created_at) VALUES(?,?,?)',(lo,hi,now())); self.send_json({'ok':True}); return
+                    lo,hi=sorted((uid,req['sender_id'])); c.execute('UPDATE friend_requests SET status=? WHERE id=?',('accepted',rid)); c.execute('INSERT OR IGNORE INTO friends(user_a,user_b,created_at) VALUES(?,?,?)',(lo,hi,now())); self.send_json({'ok':True}); return
                 m=re.match(r'^/api/friends/(\d+)$',path)
                 if m and method=='DELETE':
                     other=int(m.group(1)); lo,hi=sorted((uid,other)); c.execute('DELETE FROM friends WHERE user_a=? AND user_b=?',(lo,hi)); self.send_json({'ok':True}); return
@@ -1139,6 +1459,10 @@ class Handler(BaseHTTPRequestHandler):
                                         'No message was saved. Once a provider is switched on '
                                         'by the server operator, the coach will answer here.',
                                         'configured':False},503); return
+                    coach_key=f'coach:user:{uid}'
+                    retry=RATE_LIMITER.retry_after(coach_key,RATE_COACH_USER_MAX,RATE_COACH_WINDOW)
+                    if retry: self.send_rate_limited(retry,'You are sending coach messages very quickly.'); return
+                    RATE_LIMITER.record(coach_key,RATE_COACH_WINDOW)
                     today_prefix=datetime.now(timezone.utc).date().isoformat()
                     sent_today=c.execute(
                         '''SELECT COUNT(*) n FROM coach_messages
@@ -1217,7 +1541,7 @@ class Handler(BaseHTTPRequestHandler):
                           WHERE cm.challenge_id=? GROUP BY u.id ORDER BY score DESC, entries DESC, u.display_name''',(cid,)).fetchall()
                         self.send_json({'leaderboard':[dict(r) for r in rows],'challenge':dict(ch)}); return
                     if action=='messages' and method=='GET':
-                        rows=c.execute('SELECT m.*,u.username,u.display_name,u.avatar_url FROM challenge_messages m JOIN users u ON u.id=m.user_id WHERE m.challenge_id=? ORDER BY m.id DESC LIMIT 100',(cid,)).fetchall(); self.send_json({'messages':[dict(r) for r in reversed(rows)]}); return
+                        rows=c.execute('SELECT m.*,u.username,u.display_name,u.avatar_url FROM challenge_messages m JOIN users u ON u.id=m.user_id WHERE m.challenge_id=? AND m.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=?) ORDER BY m.id DESC LIMIT 100',(cid,uid)).fetchall(); self.send_json({'messages':[dict(r) for r in reversed(rows)]}); return
                     if action=='messages' and method=='POST':
                         body=str(data.get('body','')).strip()[:500]
                         if not body: self.send_json({'error':'Write a message first.'},400); return
@@ -1229,8 +1553,10 @@ class Handler(BaseHTTPRequestHandler):
                       (SELECT COUNT(*) FROM reactions r WHERE r.post_id=p.id) reactions,
                       EXISTS(SELECT 1 FROM reactions r WHERE r.post_id=p.id AND r.user_id=?) reacted
                       FROM posts p JOIN users u ON u.id=p.user_id LEFT JOIN activities a ON a.id=p.activity_id
-                      WHERE p.user_id=? OR p.user_id IN (SELECT CASE WHEN user_a=? THEN user_b ELSE user_a END FROM friends WHERE user_a=? OR user_b=?)
-                      ORDER BY p.id DESC LIMIT 60''',(uid,uid,uid,uid,uid)).fetchall()
+                      WHERE (p.user_id=? OR p.user_id IN (SELECT CASE WHEN user_a=? THEN user_b ELSE user_a END FROM friends WHERE user_a=? OR user_b=?))
+                      AND p.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=?)
+                      AND p.user_id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id=?)
+                      ORDER BY p.id DESC LIMIT 60''',(uid,uid,uid,uid,uid,uid,uid)).fetchall()
                     self.send_json({'posts':[dict(r) for r in rows]}); return
                 if path=='/api/posts' and method=='POST':
                     body=str(data.get('body','')).strip()[:500]; media=clean_upload_url(data.get('media_url',''))
@@ -1238,8 +1564,12 @@ class Handler(BaseHTTPRequestHandler):
                     cur=c.execute('INSERT INTO posts(user_id,body,media_url,created_at) VALUES(?,?,?,?)',(uid,body,media,now())); self.send_json({'ok':True,'id':cur.lastrowid},201); return
                 m=re.match(r'^/api/posts/(\d+)/react$',path)
                 if m and method=='POST':
-                    pid=int(m.group(1)); post=c.execute('SELECT id FROM posts WHERE id=?',(pid,)).fetchone()
+                    pid=int(m.group(1)); post=c.execute('SELECT id,user_id FROM posts WHERE id=?',(pid,)).fetchone()
                     if not post: self.send_json({'error':'Post not found.'},404); return
+                    if post['user_id']!=uid:
+                        lo,hi=sorted((uid,post['user_id']))
+                        if not c.execute('SELECT 1 FROM friends WHERE user_a=? AND user_b=?',(lo,hi)).fetchone(): self.send_json({'error':'Post not found.'},404); return
+                        if c.execute('SELECT 1 FROM blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)',(uid,post['user_id'],post['user_id'],uid)).fetchone(): self.send_json({'error':'Post not found.'},404); return
                     exists=c.execute('SELECT 1 FROM reactions WHERE post_id=? AND user_id=?',(pid,uid)).fetchone()
                     if exists: c.execute('DELETE FROM reactions WHERE post_id=? AND user_id=?',(pid,uid))
                     else: c.execute('INSERT INTO reactions(post_id,user_id,reaction,created_at) VALUES(?,?,?,?)',(pid,uid,'fire',now()))
@@ -1250,7 +1580,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not c.execute('SELECT 1 FROM friends WHERE user_a=? AND user_b=?',(lo,hi)).fetchone(): self.send_json({'error':'You can message friends only.'},403); return
                     rows=c.execute('''SELECT m.*,s.username sender_username,s.display_name sender_name FROM direct_messages m JOIN users s ON s.id=m.sender_id
                       WHERE (m.sender_id=? AND m.receiver_id=?) OR (m.sender_id=? AND m.receiver_id=?) ORDER BY m.id DESC LIMIT 100''',(uid,other,other,uid)).fetchall()
-                    c.execute('UPDATE direct_messages SET read_at=? WHERE sender_id=? AND receiver_id=? AND read_at=""',(now(),other,uid))
+                    c.execute('UPDATE direct_messages SET read_at=? WHERE sender_id=? AND receiver_id=? AND read_at=?',(now(),other,uid,''))
                     self.send_json({'messages':[dict(r) for r in reversed(rows)]}); return
                 if path=='/api/messages' and method=='POST':
                     other=int(data.get('user_id',0)); body=str(data.get('body','')).strip()[:1000]; media=clean_upload_url(data.get('media_url',''))
@@ -1275,7 +1605,7 @@ class Handler(BaseHTTPRequestHandler):
                     sid=int(m.group(1)); member=c.execute('SELECT 1 FROM squad_members WHERE squad_id=? AND user_id=?',(sid,uid)).fetchone()
                     if not member: self.send_json({'error':'Join this squad first.'},403); return
                     if method=='GET':
-                        rows=c.execute('SELECT m.*,u.username,u.display_name,u.avatar_url FROM squad_messages m JOIN users u ON u.id=m.user_id WHERE m.squad_id=? ORDER BY m.id DESC LIMIT 100',(sid,)).fetchall(); self.send_json({'messages':[dict(r) for r in reversed(rows)]}); return
+                        rows=c.execute('SELECT m.*,u.username,u.display_name,u.avatar_url FROM squad_messages m JOIN users u ON u.id=m.user_id WHERE m.squad_id=? AND m.user_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=?) ORDER BY m.id DESC LIMIT 100',(sid,uid)).fetchall(); self.send_json({'messages':[dict(r) for r in reversed(rows)]}); return
                     if method=='POST':
                         body=str(data.get('body','')).strip()[:500]
                         if not body: self.send_json({'error':'Write a message first.'},400); return
@@ -1314,17 +1644,50 @@ class Handler(BaseHTTPRequestHandler):
                     ]
                     self.send_json({'totals':{k:round(v,2) for k,v in total.items()},'by_sport':by_sport,'week':week,'streak':streak,'activity_count':len(rows),'records':[dict(r) for r in records],'xp':xp,'level':level,'level_progress':xp%500,'next_level_xp':500,'badges':badges}); return
                 if path=='/api/notifications' and method=='GET':
-                    requests=c.execute('SELECT fr.id,fr.created_at,u.display_name,u.username FROM friend_requests fr JOIN users u ON u.id=fr.sender_id WHERE fr.receiver_id=? AND fr.status="pending" ORDER BY fr.id DESC',(uid,)).fetchall()
-                    unread=c.execute('SELECT COUNT(*) n FROM direct_messages WHERE receiver_id=? AND read_at=""',(uid,)).fetchone()['n']
+                    requests=c.execute('SELECT fr.id,fr.created_at,u.display_name,u.username FROM friend_requests fr JOIN users u ON u.id=fr.sender_id WHERE fr.receiver_id=? AND fr.status=? AND fr.sender_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=?) ORDER BY fr.id DESC',(uid,'pending',uid)).fetchall()
+                    unread=c.execute('SELECT COUNT(*) n FROM direct_messages WHERE receiver_id=? AND read_at=? AND sender_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id=?)',(uid,'',uid)).fetchone()['n']
                     self.send_json({'friend_requests':[dict(r) for r in requests],'unread_messages':unread}); return
                 if path=='/api/report' and method=='POST':
-                    t=str(data.get('target_type','')); tid=int(data.get('target_id',0)); reason=str(data.get('reason','')).strip()[:250]
-                    if t not in ('user','post','message') or tid<=0 or not reason: self.send_json({'error':'Invalid report.'},400); return
+                    # Targets are validated so reports always point at
+                    # real content the reporter could actually see:
+                    # 'message' means a direct message sent TO the
+                    # reporter. Repeat reports of the same target by
+                    # the same person are idempotent, not duplicated.
+                    t=str(data.get('target_type','')); reason=str(data.get('reason','')).strip()[:250]
+                    try: tid=int(data.get('target_id',0))
+                    except (TypeError,ValueError): tid=0
+                    if t not in ('user','post','message') or tid<=0 or len(reason)<3: self.send_json({'error':'Choose what you are reporting and add a short reason.'},400); return
+                    if t=='user':
+                        if tid==uid: self.send_json({'error':'You cannot report yourself.'},400); return
+                        if not c.execute('SELECT 1 FROM users WHERE id=?',(tid,)).fetchone(): self.send_json({'error':'That athlete could not be found.'},404); return
+                    elif t=='post':
+                        post=c.execute('SELECT user_id FROM posts WHERE id=?',(tid,)).fetchone()
+                        if not post: self.send_json({'error':'That post could not be found.'},404); return
+                        if post['user_id']==uid: self.send_json({'error':'You cannot report your own post.'},400); return
+                    else:
+                        dm=c.execute('SELECT sender_id,receiver_id FROM direct_messages WHERE id=?',(tid,)).fetchone()
+                        if not dm or dm['receiver_id']!=uid: self.send_json({'error':'That message could not be found.'},404); return
+                    existing=c.execute('SELECT id FROM reports WHERE reporter_id=? AND target_type=? AND target_id=?',(uid,t,tid)).fetchone()
+                    if existing: self.send_json({'ok':True,'already_reported':True}); return
                     c.execute('INSERT INTO reports(reporter_id,target_type,target_id,reason,created_at) VALUES(?,?,?,?,?)',(uid,t,tid,reason,now())); self.send_json({'ok':True},201); return
+                if path=='/api/blocks' and method=='GET':
+                    rows=c.execute('''SELECT u.id,u.username,u.display_name,u.avatar_url,b.created_at blocked_at
+                      FROM blocks b JOIN users u ON u.id=b.blocked_id
+                      WHERE b.blocker_id=? ORDER BY b.created_at DESC''',(uid,)).fetchall()
+                    self.send_json({'blocked':[dict(r) for r in rows]}); return
                 if path=='/api/block' and method=='POST':
-                    other=int(data.get('user_id',0));
-                    if other==uid: self.send_json({'error':'Invalid user.'},400); return
-                    c.execute('INSERT OR IGNORE INTO blocks(blocker_id,blocked_id,created_at) VALUES(?,?,?)',(uid,other,now())); lo,hi=sorted((uid,other)); c.execute('DELETE FROM friends WHERE user_a=? AND user_b=?',(lo,hi)); c.execute('DELETE FROM friend_requests WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?)',(uid,other,other,uid)); self.send_json({'ok':True}); return
+                    try: other=int(data.get('user_id',0))
+                    except (TypeError,ValueError): other=0
+                    if other==uid: self.send_json({'error':'You cannot block yourself.'},400); return
+                    if not c.execute('SELECT 1 FROM users WHERE id=?',(other,)).fetchone(): self.send_json({'error':'That athlete could not be found.'},404); return
+                    c.execute('INSERT OR IGNORE INTO blocks(blocker_id,blocked_id,created_at) VALUES(?,?,?)',(uid,other,now())); lo,hi=sorted((uid,other)); c.execute('DELETE FROM friends WHERE user_a=? AND user_b=?',(lo,hi)); c.execute('DELETE FROM friend_requests WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?)',(uid,other,other,uid)); self.send_json({'ok':True,'blocked':True}); return
+                if path=='/api/unblock' and method=='POST':
+                    # Unblocking only lifts the block; it does not restore
+                    # the friendship or any deleted friend requests.
+                    try: other=int(data.get('user_id',0))
+                    except (TypeError,ValueError): other=0
+                    if other==uid or other<=0: self.send_json({'error':'Invalid user.'},400); return
+                    c.execute('DELETE FROM blocks WHERE blocker_id=? AND blocked_id=?',(uid,other)); self.send_json({'ok':True,'blocked':False}); return
                 self.send_json({'error':'Not found.'},404)
         except sqlite3.IntegrityError as e: self.send_json({'error':'That action could not be saved.'},409)
         except ValueError as e:
@@ -1333,7 +1696,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             print('RIVL error:',repr(e)); self.send_json({'error':'Something went wrong. Please try again.'},500)
 
-    def save_upload(self,c,data):
+    def save_upload(self,c,data,uid=None):
         raw=str(data.get('data_url',''))
         if not raw.startswith('data:image/'): raise ValueError('Only image uploads are supported.')
         try:
@@ -1346,7 +1709,7 @@ class Handler(BaseHTTPRequestHandler):
         if not sig.get(mime): raise ValueError('The image file type does not match its contents.')
         ext={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'}[mime]
         name=secrets.token_hex(16)+'.'+ext
-        c.execute('INSERT INTO uploads(name,content_type,data,created_at) VALUES(?,?,?,?)',(name,mime,blob,now()))
+        c.execute('INSERT INTO uploads(name,content_type,data,created_at,owner_id) VALUES(?,?,?,?,?)',(name,mime,blob,now(),uid))
         return '/uploads/'+name
     def serve_upload(self,path):
         name=Path(path).name
