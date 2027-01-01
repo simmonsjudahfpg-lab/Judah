@@ -46,7 +46,12 @@ with tempfile.TemporaryDirectory(prefix='rivl-test-') as td:
         pending=request(base,'/api/friend-requests',token=t2)['incoming']
         assert pending, 'friend request was not created'
         request(base,f"/api/friend-requests/{pending[0]['id']}/accept",'POST',{},t2)
-        ch=request(base,'/api/challenges','POST',{'title':'Mixed sports test','sport':'any','mode':'allrounder','weights':{'distance_km':10,'minutes':1,'reps':.2},'starts_at':'2026-12-01T00:00:00+00:00','ends_at':'2027-01-01T00:00:00+00:00','visibility':'public'},t1)['challenge']
+        # Challenge must still be running whenever the test executes: a fixed
+        # end date (previously 2027-01-01) silently stops new activities
+        # scoring once that date passes, so end it 30 days from now.
+        from datetime import datetime, timedelta, timezone
+        challenge_ends_at=(datetime.now(timezone.utc)+timedelta(days=30)).isoformat()
+        ch=request(base,'/api/challenges','POST',{'title':'Mixed sports test','sport':'any','mode':'allrounder','weights':{'distance_km':10,'minutes':1,'reps':.2},'starts_at':'2026-12-01T00:00:00+00:00','ends_at':challenge_ends_at,'visibility':'public'},t1)['challenge']
         activity=request(base,'/api/activities','POST',{'sport':'running','metric':'distance_km','value':3,'title':'Test run','duration_min':20},t1)
         assert activity['challenge_points'][0]['points']==50, 'automatic multi-metric challenge points failed'
         # Health imports are authenticated, attributed to a source and idempotent.
