@@ -1726,6 +1726,15 @@ class Handler(BaseHTTPRequestHandler):
         raw=file.read_bytes(); ctype=mimetypes.guess_type(str(file))[0] or 'application/octet-stream'
         if file.suffix=='.webmanifest': ctype='application/manifest+json'
         self.send_response(200); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(raw))); self.send_header('X-Content-Type-Options','nosniff')
+        # Shell assets must revalidate so deploys reach returning browsers
+        # (a cache-first service worker + heuristic HTTP cache stranded
+        # users on a mismatched old bundle). Icons may cache briefly.
+        if file.suffix in ('.html','.js','.css','.webmanifest'):
+            self.send_header('Cache-Control','no-cache, must-revalidate')
+        elif file.suffix in ('.png','.svg','.ico'):
+            self.send_header('Cache-Control','public, max-age=86400')
+        else:
+            self.send_header('Cache-Control','no-cache')
         if file.name=='sw.js': self.send_header('Service-Worker-Allowed','/')
         self.end_headers(); self.wfile.write(raw)
 
